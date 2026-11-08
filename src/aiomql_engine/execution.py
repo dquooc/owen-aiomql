@@ -1,11 +1,13 @@
 """Engine-only dry-run capability boundary; no live transport execution branch."""
 
 from collections.abc import Mapping
+import asyncio
 from dataclasses import dataclass, field
 from typing import NoReturn, Protocol
 
 from .safety import StartupSafetyDecision
 from .mt5_readonly import ReadOnlySession
+from .recovery import OneShotRecovery, RecoveryStatus
 
 
 class BrokerWriteDeniedError(PermissionError):
@@ -62,11 +64,12 @@ class BrokerWriteBarrier:
 
 @dataclass(frozen=True, slots=True)
 class EngineRuntime:
-    """Explicit offline or read-only session ownership; no recovery/background work."""
+    """Own optional read session and one-shot recovery; no background work."""
 
     policy: BrokerWritePolicy
     broker_writes: BrokerWriteBarrier
     read_only_session: ReadOnlySession | None = field(default=None, repr=False, compare=False)
+    _recovery: OneShotRecovery | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.policy, BrokerWritePolicy) or not isinstance(self.broker_writes, BrokerWriteBarrier):
@@ -75,12 +78,19 @@ class EngineRuntime:
             raise ValueError('runtime policy must match its broker-write barrier')
 
     def run(self) -> int:
-        """Open the explicitly supplied read session, without fetching history.
+        """Run offline, open read-only session, or execute one opted-in recovery.
 
         Offline runs remain resource-free. The caller owns shutdown after a
-        successful run; errors/cancellation during open release the session here.
+        successful run; errors/cancellation release the owned resources here.
         """
         BrokerWritePolicy.__post_init__(self.policy)
+        if self._recovery is not None:
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return asyncio.run(self.run_async())
+            self.shutdown()
+            raise RuntimeError('recovery in a running event loop requires await runtime.run_async()')
         if self.read_only_session is not None:
             try:
                 self.read_only_session.open()
@@ -89,18 +99,48 @@ class EngineRuntime:
                 raise
         return 0
 
+    async def run_async(self) -> int:
+        """Await one recovery on the caller's loop, without a worker or scheduler."""
+        if self._recovery is None:
+            return self.run()
+        try:
+            BrokerWritePolicy.__post_init__(self.policy)
+            return await self._recovery.execute(self.read_only_session)
+        except BaseException:
+            self.shutdown()
+            raise
+
+    @property
+    def recovery_status(self) -> RecoveryStatus:
+        return RecoveryStatus.NOT_REQUESTED if self._recovery is None else self._recovery.status
+
+    @property
+    def recovery_result(self):
+        return None if self._recovery is None else self._recovery.result
+
+    @property
+    def recovery_assurance(self):
+        return None if self._recovery is None else self._recovery.assurance
+
     def shutdown(self) -> None:
         """Release the session; its shutdown is idempotent. Logger ownership is unchanged."""
-        if self.read_only_session is not None:
-            self.read_only_session.shutdown()
+        try:
+            if self._recovery is not None:
+                self._recovery.close()
+        finally:
+            if self.read_only_session is not None:
+                self.read_only_session.shutdown()
 
 
-def build_runtime(decision: StartupSafetyDecision, *, read_only_session: ReadOnlySession | None = None) -> EngineRuntime:
-    """Bind an optional read session after the gate, without opening it or recovery."""
+def build_runtime(decision: StartupSafetyDecision, *, read_only_session: ReadOnlySession | None = None,
+                  recovery: OneShotRecovery | None = None) -> EngineRuntime:
+    """Bind approved dependencies without starting session or recovery work."""
     if not isinstance(decision, StartupSafetyDecision):
         raise TypeError('decision must be a StartupSafetyDecision')
     StartupSafetyDecision.__post_init__(decision)
     if read_only_session is not None and not decision.read_only_mt5:
         raise ValueError('startup safety prohibits an MT5 session')
+    if (recovery is not None) != decision.recovery_execution or recovery is not None and read_only_session is None:
+        raise ValueError('recovery wiring must match the startup decision and read session')
     policy = BrokerWritePolicy(dry_run=decision.dry_run, read_only=decision.read_only)
-    return EngineRuntime(policy, BrokerWriteBarrier(policy), read_only_session)
+    return EngineRuntime(policy, BrokerWriteBarrier(policy), read_only_session, recovery)

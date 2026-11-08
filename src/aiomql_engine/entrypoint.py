@@ -1,17 +1,21 @@
 """Explicit offline/read-only engine composition and synchronous lifecycle."""
 
+from logging import getLogger
+
 from .config import EngineConfig, load_config
 from .logging import configure_logging
 from .safety import evaluate_startup_safety
 from .execution import EngineRuntime, build_runtime
 from .mt5_readonly import MT5ReadOnlySession, SessionFactory
+from .recovery import OneShotRecovery, RecoveryStatus
 
 
-def compose_runtime(config: EngineConfig | None = None, *, session_factory: SessionFactory | None = None) -> EngineRuntime:
+def compose_runtime(config: EngineConfig | None = None, *, session_factory: SessionFactory | None = None,
+                    repository_factory=None, recovery_clock=None) -> EngineRuntime:
     """Construct one runtime only after config/logging/startup safety.
 
-    No recovery dependency is instantiated: startup safety rejects recovery
-    requests until supported wiring exists. The caller owns run/shutdown.
+    Recovery dependencies are built only after explicit opt-in and safety.
+    Construction never starts recovery; the caller owns run/shutdown.
     """
     config = load_config() if config is None else config
     if not isinstance(config, EngineConfig):
@@ -20,11 +24,22 @@ def compose_runtime(config: EngineConfig | None = None, *, session_factory: Sess
     decision = evaluate_startup_safety(config)
     if decision.read_only_mt5:
         config.validate_mt5_identity()
-        session = (MT5ReadOnlySession if session_factory is None else session_factory)(config)
+        recovery, session = None, None
         try:
-            runtime = build_runtime(decision, read_only_session=session)
+            if decision.recovery_execution:
+                recovery = OneShotRecovery(config, repository_factory=repository_factory, clock=recovery_clock)
+            session = (MT5ReadOnlySession if session_factory is None else session_factory)(config)
+            if recovery is None:
+                runtime = build_runtime(decision, read_only_session=session)
+            else:
+                runtime = build_runtime(decision, read_only_session=session, recovery=recovery)
         except BaseException:
-            session.shutdown()
+            try:
+                if recovery is not None:
+                    recovery.close()
+            finally:
+                if session is not None:
+                    session.shutdown()
             raise
     else:
         runtime = build_runtime(decision)
@@ -40,11 +55,19 @@ def compose_runtime(config: EngineConfig | None = None, *, session_factory: Sess
     return runtime
 
 
-def run_engine(config: EngineConfig | None = None, *, session_factory: SessionFactory | None = None) -> int:
+def run_engine(config: EngineConfig | None = None, *, session_factory: SessionFactory | None = None,
+               repository_factory=None, recovery_clock=None) -> int:
     """Own the synchronous run/shutdown pair; propagate failures/cancellation."""
-    runtime = compose_runtime(config) if session_factory is None else compose_runtime(config, session_factory=session_factory)
+    if session_factory is None and repository_factory is None and recovery_clock is None:
+        runtime = compose_runtime(config)
+    else:
+        runtime = compose_runtime(config, session_factory=session_factory,
+                                  repository_factory=repository_factory, recovery_clock=recovery_clock)
     try:
-        return runtime.run()
+        status = runtime.run()
+        if isinstance(runtime, EngineRuntime) and runtime.recovery_status is not RecoveryStatus.NOT_REQUESTED:
+            getLogger('aiomql_engine.recovery').info('recovery status=%s', runtime.recovery_status.value)
+        return status
     finally:
         runtime.shutdown()
 

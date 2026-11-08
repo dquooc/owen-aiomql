@@ -369,3 +369,106 @@ skips, 12.360s, exit 0. The two added runner tests cover successful one-fetch
 composition/negative identity/cleanup and a non-demo rejection before history.
 `git diff --check` passed. Native testing did not execute the old A10 live suite
 or unrestricted pytest discovery.
+
+## A17 one-shot read-only recovery (offline implementation)
+
+A17 extends the accepted A16 session with one explicitly requested recovery into
+an existing durable SQLite ledger. This section supersedes the earlier stages'
+unsupported-recovery statements only for fully configured A17 requests. Windows
+native A17 acceptance has not been run; A16 acceptance is not A17 acceptance.
+
+Defaults remain offline, MT5 disabled and recovery disabled. `database_path` now
+defaults to `None`, so an omitted path cannot silently select a fallback ledger.
+With recovery enabled, the startup gate requires read-only mode, MT5 enabled,
+dry-run/read-only true, trading/order submission false, explicit expected MT5
+login/server, an explicit durable database path and a broker namespace. Overlap
+must be nonnegative and no larger than the configured A16 history limit.
+
+Additional explicit `AIOMQL_ENGINE_` settings:
+
+| Suffix | Default | Contract |
+| --- | --- | --- |
+| DATABASE_PATH | unset | Existing ledger file; no temporary/fallback database or parent creation by the engine |
+| RECOVERY_BROKER_NAMESPACE | unset | Explicit namespace bound to the expected terminal/broker configuration |
+| RECOVERY_BOOTSTRAP_START | unset | ISO-8601 aware datetime, canonicalized to UTC; required by the existing planner when no checkpoint exists |
+
+The existing `RECOVERY_ENABLED`, `RECOVERY_OVERLAP_MS`, and A16 identity/history
+limit settings retain their meanings. Unknown accounts fail closed. Account
+provisioning remains a separate action using existing repository APIs; engine
+composition never registers accounts, creates UUIDs or switches terminal accounts.
+
+`compose_runtime(..., repository_factory=None, recovery_clock=None)` accepts
+optional test seams in addition to `session_factory`. After the pure safety gate,
+`OneShotRecovery` resolves the explicit existing file, opens the accepted
+SQLiteDealRepository and resolves its registered AccountRef by configured
+namespace/server/login. Repository account identity must match the configuration.
+The session is constructed only after that lookup succeeds. There is no clock
+capture, source fetch, ingestion or recovery execution during composition.
+The caller owns finally-protected shutdown, as with A16.
+
+`aiomql_engine.ledger_api.load_ledger()` uses the isolated-package pattern already
+used in A10 to load the original `src/aiomql/ledger/` code without executing the
+legacy `aiomql` trading root. Loading is lazy and cached under one private engine
+namespace, with cleanup on import failure. This is not a second ledger
+implementation: normalization, repository, planner, manager and evaluator source
+remain unchanged. All A17 ledger objects use this single namespace's types and
+coordinator. Do not mix model instances independently loaded under another package
+name; persisted account UUIDs/data retain the existing schema and semantics.
+This source-level loading does not establish frozen-bundle packaging support.
+
+`runtime.run()` executes one requested recovery on a foreground event loop. A
+caller already running an event loop uses `await runtime.run_async()`; the sync
+recovery path rejects nested-loop use before native work and closes its ledger.
+The ordinary offline/A16-only sync paths still do not own an event loop.
+Reusing the same recovery runtime is rejected; an explicit replay requires a new
+composition. No scheduler, periodic task, worker or automatic retry is introduced.
+
+Execution uses the A16 session and the existing MetaTraderDealHistorySource,
+DealIngestor and RecoveryManager. The manager captures one horizon and prepares
+once. A bounded ingestion seam validates that exact planned range before calling
+the existing ingestor/source: an oversized range is rejected, never clamped,
+chunked, substituted with bootstrap bounds or silently advanced. Missing/future
+bootstrap and invalid checkpoint ranges fail under the existing planner. A16
+also retains its own native history guards/limit. Ledger/config identity checks
+and native pre/post account guards all remain required.
+
+Runtime exposes:
+
+- `recovery_status`: NOT_REQUESTED, REQUESTED, PENDING_RECONCILIATION, FAILED, or
+  COMPLETED according to actual execution/accepted manager outcome.
+- `recovery_result`: the original RecoveryResult, or None when no result exists.
+- `recovery_assurance`: the actual ingestion evidence assurance, or None if no
+  guarded batch evidence was produced; it is never inferred from success/counts.
+
+For a clean current MT5 batch the unchanged chain is
+`CALL_COMPLETED_UNVERIFIED -> INDETERMINATE / EVIDENCE_INSUFFICIENT ->
+PENDING_RECONCILIATION`, with identical checkpoint before/after. A preserved
+conflict still yields the existing REJECTED / CONFLICT_PRESENT and FAILED outcome.
+There is no policy change to force APPROVED or checkpoint completion.
+The sync exit status is 0 for pending/not-requested and 1 for an actual failed
+RecoveryResult; operational failures/cancellation propagate after cleanup.
+Safe run_engine status logs distinguish pending from failed and contain no config,
+path, account identity or arbitrary error dumps.
+
+`run_engine` closes repository and session in finally on success or failure.
+Explicit composition callers must also always call shutdown. Repository close is
+idempotent, including startup failure and cancellation; session cleanup is attempted
+even if repository cleanup raises. Earlier per-record commits survive failures
+according to the existing ledger contract. Fresh composition/reopen preserves
+duplicates and conflict observations without inventing a checkpoint.
+
+Focused fake-SDK tests are in `tests/offline/test_engine_recovery.py`, including
+real SQLite reopen/replay, exact bounds/horizon/fetch count, absence of checkpoint
+advancement, startup/storage/cancellation cleanup, source assurance, status logging
+and isolated imports. They never connect to native MT5. A separate opt-in
+Windows native runner is prepared in `tools/windows/accept_a17_readonly.py`
+with fake-SDK contract tests; it has not run against native MT5. No production
+database migration is part of this implementation.
+
+Offline implementation verification (2026-11-03): **29/29 focused A17 PASS**,
+**523/523 A1–A4 regression PASS**, and **763/763 full offline PASS** (11.926s),
+all exit 0, no skips. RED/GREEN was observed before implementation and for the
+environment-loaded pending-status diagnostic. The A17 fake SDK mutation counter
+stayed zero; `git diff --check` passed. A17 remains uncommitted pending review and
+separate Windows native acceptance. A16 commit `95d1b7f` was pushed independently
+before this implementation; no A17 code was pushed.

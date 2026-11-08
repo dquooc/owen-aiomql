@@ -24,7 +24,8 @@ class StartupSafetyDecision:
         if any(type(getattr(self, field.name)) is not bool for field in fields(self)):
             raise TypeError('startup capabilities must be bool')
         if (not self.dry_run or not self.read_only or self.order_submission or self.live_trading
-                or self.recovery_execution or self.offline_runtime and self.mt5_connection
+                or self.recovery_execution and (self.offline_runtime or not self.read_only_mt5)
+                or self.offline_runtime and self.mt5_connection
                 or self.read_only_mt5 != self.mt5_connection):
             raise StartupSafetyError('unsupported or contradictory startup capabilities')
 
@@ -32,8 +33,8 @@ class StartupSafetyDecision:
 def evaluate_startup_safety(config: EngineConfig) -> StartupSafetyDecision:
     """Authorize only local bootstrap and an optional A16 read-only connection.
 
-    A permission is not runtime wiring. Recovery and all broker writes remain
-    unsupported. Reject requests explicitly, without repairing flags or exposing
+    A permission is not runtime wiring. Broker writes remain unsupported.
+    Reject requests explicitly, without repairing flags or exposing
     config values. Recheck capability domains without normalizing/mutating config.
     """
     if not isinstance(config, EngineConfig):
@@ -50,6 +51,11 @@ def evaluate_startup_safety(config: EngineConfig) -> StartupSafetyDecision:
     if offline and config.mt5_enabled:
         raise StartupSafetyError('offline startup prohibits MT5 connection')
     if config.recovery_enabled:
-        raise StartupSafetyError('recovery runtime is not wired for startup')
+        if offline or not config.mt5_enabled:
+            raise StartupSafetyError('recovery requires explicit read-only MT5 connectivity')
+        try:
+            config.validate_recovery()
+        except (TypeError, ValueError):
+            raise StartupSafetyError('invalid or incomplete recovery configuration') from None
     return StartupSafetyDecision(offline_runtime=offline, mt5_connection=config.mt5_enabled,
-                                  read_only_mt5=config.mt5_enabled)
+                                  read_only_mt5=config.mt5_enabled, recovery_execution=config.recovery_enabled)

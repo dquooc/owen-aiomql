@@ -96,3 +96,28 @@ not infer MT5 acceptance merely because an offline executable starts.
 Cloud/Linux checks cover launcher imports, script syntax/structure, mocked command
 construction, the OS guard and offline regression only. They do not validate a
 Windows binary, bundled SDK, terminal connection, signing or deployment.
+
+## A17 source-level native acceptance preparation
+
+`accept_a17_readonly.py` is a separate opt-in Windows runner for the uncommitted
+A17 source. It requires a logged-in, connected demo terminal and an existing
+`a17_acceptance.sqlite3` inside this checkout. Provision that dedicated ledger
+with the accepted SQLite repository API and a persisted `AccountRef` matching the
+explicit `AIOMQL_ENGINE_RECOVERY_BROKER_NAMESPACE`, expected server and login.
+Provisioning is a separate deliberate step; the engine and runner never register
+or switch accounts. Keep the acceptance database out of production use.
+
+Set `AIOMQL_ENGINE_MODE=read_only`, `AIOMQL_ENGINE_MT5_ENABLED=true`,
+`AIOMQL_ENGINE_RECOVERY_ENABLED=true`, the dedicated `AIOMQL_ENGINE_DATABASE_PATH`,
+explicit expected login/server, broker namespace, and a UTC
+`AIOMQL_ENGINE_RECOVERY_BOOTSTRAP_START` within the configured history limit.
+Keep dry-run/read-only true and trading/order submission false. In a fresh child
+process only, set `AIOMQL_RUN_A17_NATIVE_TESTS=1` and run
+`python -B tools/windows/accept_a17_readonly.py`. Clear the opt-in afterward.
+
+The runner performs one source-history fetch, checks demo identity at native
+read boundaries, traps `order_send`, checks the pending reconciliation result
+and unchanged durable checkpoint, then closes session and repository. Its JSON
+report excludes account identifiers and database paths. It does not run the
+legacy live suite or prove packaged executable support. Native A17 acceptance
+remains pending until this runner and the offline regression pass on Windows.

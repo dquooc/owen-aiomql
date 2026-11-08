@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from enum import StrEnum
 import os
 from pathlib import Path
@@ -32,7 +32,7 @@ class EngineConfig:
     """
 
     mode: EngineMode = EngineMode.OFFLINE
-    database_path: str | os.PathLike[str] = field(default=Path('aiomql.sqlite3'), repr=False)
+    database_path: str | os.PathLike[str] | None = field(default=None, repr=False)
     log_level: LogLevel = LogLevel.INFO
     mt5_enabled: bool = False
     recovery_enabled: bool = False
@@ -45,6 +45,8 @@ class EngineConfig:
     mt5_expected_server: str | None = field(default=None, repr=False)
     mt5_timeout_ms: int = 10000
     mt5_max_history_days: int = 7
+    recovery_broker_namespace: str | None = field(default=None, repr=False)
+    recovery_bootstrap_start: datetime | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         for name, expected in (('mode', EngineMode), ('log_level', LogLevel), ('recovery_overlap', timedelta)):
@@ -68,6 +70,16 @@ class EngineConfig:
                 raise ValueError(f'{name} must be a positive integer')
         if self.mt5_timeout_ms > 2147483647 or self.mt5_max_history_days > 999999999:
             raise ValueError('MT5 timeout or history limit is out of range')
+        if self.recovery_broker_namespace is not None and (not isinstance(self.recovery_broker_namespace, str)
+                                                         or not self.recovery_broker_namespace.strip()):
+            raise ValueError('recovery_broker_namespace must be nonblank text')
+        if self.recovery_bootstrap_start is not None:
+            value = self.recovery_bootstrap_start
+            if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+                raise ValueError('recovery_bootstrap_start must be timezone-aware')
+            object.__setattr__(self, 'recovery_bootstrap_start', value.astimezone(timezone.utc))
+        if self.database_path is None:
+            return
         if not isinstance(self.database_path, (str, os.PathLike)):
             raise TypeError('database_path must be text path-like')
         try:
@@ -86,6 +98,16 @@ class EngineConfig:
         self.__post_init__()
         if self.mt5_expected_login is None or self.mt5_expected_server is None:
             raise ValueError('MT5 connectivity requires expected login and server')
+
+    def validate_recovery(self) -> None:
+        """Pure recovery preflight; file existence/account registration are runtime I/O."""
+        self.validate_mt5_identity()
+        if self.database_path is None or str(self.database_path) == ':memory:':
+            raise ValueError('recovery requires an explicit durable database_path')
+        if self.recovery_broker_namespace is None:
+            raise ValueError('recovery requires a broker namespace')
+        if self.recovery_overlap > timedelta(days=self.mt5_max_history_days):
+            raise ValueError('recovery overlap exceeds the history limit')
 
 
 def load_config(environ: Mapping[str, str] | None = None) -> EngineConfig:
@@ -108,6 +130,8 @@ def load_config(environ: Mapping[str, str] | None = None) -> EngineConfig:
         ('MT5_EXPECTED_SERVER', 'mt5_expected_server', _server),
         ('MT5_TIMEOUT_MS', 'mt5_timeout_ms', _positive_integer),
         ('MT5_MAX_HISTORY_DAYS', 'mt5_max_history_days', _positive_integer),
+        ('RECOVERY_BROKER_NAMESPACE', 'recovery_broker_namespace', _server),
+        ('RECOVERY_BOOTSTRAP_START', 'recovery_bootstrap_start', datetime.fromisoformat),
     ):
         name = 'AIOMQL_ENGINE_' + suffix
         raw = env.get(name)
