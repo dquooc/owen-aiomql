@@ -81,14 +81,14 @@ control characters, nonnormalized Unicode names and case-insensitive collisions
 are rejected. Symbolic links, junctions and nonregular files are rejected.
 Changes detected while reading a file reject inventory generation.
 
-Recognized unsafe names reject the entire bundle: environment files, common
-credential/private-key names, SQLite/database files and journals, temporary
-files, caches, development metadata directories, and native MetaTrader5 payloads.
-Unsafe files are never silently skipped while remaining in the distributable.
-Resolve the packaging contamination before trying again. These filename checks
-do not inspect secrets embedded inside arbitrary binary/text contents or packed
-archives; inspect build inputs and dependencies as part of release review.
-An unrecognized renamed SDK binary is likewise outside filename detection.
+The inventory requires a nonempty EXE and at least one nonempty file under
+`_internal/`. Environment files, common credential and private-key names,
+database files and journals, temporary files, caches, development metadata
+directories, and named MetaTrader5 payloads cause rejection. The verifier also
+checks the first 4 KiB of each file for a SQLite signature or a recognized
+text private-key header. These checks cannot establish that arbitrary content,
+packed archives, or renamed SDK binaries are free of secrets or prohibited
+payloads. Inspect build inputs and dependencies before distribution.
 
 ## Verification and distribution
 
@@ -123,10 +123,10 @@ schema stability, contamination rejection, source gates, verifier tamper
 detection, and import isolation. No real build, native MT5 connection, database
 integration or broker call is needed.
 
-In the current Windows session Python is blocked by Smart App Control. Focused
-and full offline execution remain pending in an approved Python/Cloud
-environment. Source review does not replace executing the tests. No native
-Windows release acceptance is claimed.
+On 2026-11-28, the focused provenance and bootstrap packaging suites ran under
+Windows Python 3.13.18. Of 31 tests, 30 passed and the filesystem symlink test
+was skipped because the host did not permit symlink creation. A19.2 native
+packaging acceptance remains pending.
 
 The distributable remains an offline bootstrap with no live trading capability.
 Recovery and future read-only runtime integration require separately accepted

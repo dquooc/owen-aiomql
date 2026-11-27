@@ -26,8 +26,10 @@ _FIELDS = {'schema_version', 'product', 'release_kind', 'source', 'toolchain',
 _VERSION = re.compile(r'[0-9][A-Za-z0-9.!+_-]{0,79}\Z')
 _SHA = re.compile(r'[0-9a-f]{64}\Z')
 _COMMIT = re.compile(r'[0-9a-f]{40}\Z')
+_PRIVATE_KEY_HEADER = re.compile(br'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----')
 _FORBIDDEN_PARTS = {'.git', '.aws', '.ssh', '.gnupg', '.codex', '.agents', '.venv', '__pycache__',
-                    '.pytest_cache', '.mypy_cache', '.ruff_cache', 'cache', 'caches'}
+                    '.pytest_cache', '.mypy_cache', '.ruff_cache', 'cache', 'caches',
+                    '.netrc', '_netrc', '.npmrc', '.pypirc'}
 _RESERVED = {'con', 'prn', 'aux', 'nul', *(f'com{i}' for i in range(1, 10)),
              *(f'lpt{i}' for i in range(1, 10))}
 
@@ -72,7 +74,12 @@ def _regular_file_record(path, relative):
         opened = os.fstat(stream.fileno())
         _require((opened.st_dev, opened.st_ino) == (before.st_dev, before.st_ino),
                  'artifact changed during inventory')
-        size = 0
+        prefix = stream.read(4096)
+        header = prefix.removeprefix(b'\xef\xbb\xbf').lstrip().partition(b'\n')[0].rstrip(b'\r')
+        _require(not prefix.startswith(b'SQLite format 3\x00')
+                 and _PRIVATE_KEY_HEADER.fullmatch(header) is None, 'forbidden bundle content')
+        digest.update(prefix)
+        size = len(prefix)
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             size += len(chunk)
             digest.update(chunk)
@@ -106,6 +113,8 @@ def inventory_bundle(bundle):
         walk(root)
         _require(any(r['path'] == 'AIOMQL_Engine.exe' and r['size_bytes'] > 0 for r in records),
                  'missing or empty engine executable')
+        _require(any(r['path'].startswith('_internal/') and r['size_bytes'] > 0 for r in records),
+                 'missing or empty internal runtime payload')
         return sorted(records, key=lambda record: record['path'])
     except OSError:
         raise ProvenanceError('Release provenance rejected: artifact access') from None

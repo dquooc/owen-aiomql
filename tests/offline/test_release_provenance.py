@@ -77,11 +77,29 @@ class ReleaseProvenanceTests(unittest.TestCase):
         with self.assertRaises(self.api.ProvenanceError):
             self.api.inventory_bundle(self.folder / 'absent')
 
+    def test_executable_without_runtime_payload_is_incomplete(self):
+        (self.bundle / '_internal/python313.dll').unlink()
+        with self.assertRaises(self.api.ProvenanceError):
+            self.manifest()
+        (self.bundle / '_internal').rmdir()
+        with self.assertRaises(self.api.ProvenanceError):
+            self.manifest()
+
+    def test_recognizable_database_and_private_key_rejected_even_if_renamed(self):
+        payload = self.bundle / '_internal/resources.dat'
+        for sample in (b'SQLite format 3\x00' + bytes(1024),
+                       b'-----BEGIN OPENSSH PRIVATE KEY-----\nfictional-key-data\n'):
+            with self.subTest(format=sample[:6]):
+                payload.write_bytes(sample)
+                with self.assertRaises(self.api.ProvenanceError) as error:
+                    self.manifest()
+                self.assertNotIn(str(self.bundle), str(error.exception))
+
     def test_contaminated_bundles_fail_instead_of_hiding_unhashed_files(self):
         for relative in ('.env', '.env.production', '_internal/credentials.json',
                          'ledger.sqlite3', 'ledger.sqlite3-wal', 'cache.db-shm',
                          '__pycache__/module.pyc', '.aws/config', 'private.key',
-                         'output.tmp', 'MetaTrader5/sdk.pyd'):
+                         'output.tmp', 'MetaTrader5/sdk.pyd', '_internal/.netrc'):
             with self.subTest(relative=relative):
                 path = self.bundle / relative
                 path.parent.mkdir(exist_ok=True)
@@ -179,6 +197,8 @@ class ReleaseProvenanceTests(unittest.TestCase):
         dist_bundle = self.folder / 'dist' / 'AIOMQL_Engine'
         dist_bundle.mkdir(parents=True)
         (dist_bundle / 'AIOMQL_Engine.exe').write_bytes(b'abc')
+        (dist_bundle / '_internal').mkdir()
+        (dist_bundle / '_internal/python313.dll').write_bytes(b'abc')
         for official in (True, False):
             source = dict(self.source, dirty=not official)
             with patch.object(release_engine.build_engine, 'ROOT', self.folder), \
