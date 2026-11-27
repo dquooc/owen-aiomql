@@ -1,6 +1,6 @@
 """One explicitly requested recovery; accepted ledger/manager contracts unchanged."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from enum import StrEnum
 
 from .config import EngineConfig
@@ -54,14 +54,20 @@ class OneShotRecovery:
                 error.add_note('Recovery repository cleanup also failed; details withheld.')
             raise
 
-    async def execute(self, session):
+    async def execute(self, session, *, record_read):
         if self._attempted or self._closed:
             raise RuntimeError('one-shot recovery cannot be executed again; compose a new runtime')
         self._attempted = True
         try:
-            session.open()
             ledger = self.ledger
-            source = ledger.MetaTraderDealHistorySource(session, broker_namespace=self.config.recovery_broker_namespace)
+            class ObservedHistorySource(ledger.MetaTraderDealHistorySource):
+                async def fetch(self, account_ref, from_time, to_time):
+                    record_read(started_at=datetime.now(timezone.utc))
+                    batch = await super().fetch(account_ref, from_time, to_time)
+                    record_read(completed_at=datetime.now(timezone.utc))
+                    return batch
+
+            source = ObservedHistorySource(session, broker_namespace=self.config.recovery_broker_namespace)
             ingestor = ledger.DealIngestor(source, self.repository)
             owner = self
 

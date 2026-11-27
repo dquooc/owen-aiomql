@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
-from threading import RLock
+from threading import Lock, RLock
 from typing import Any, Protocol
 
 from .config import EngineConfig
@@ -41,6 +41,10 @@ class ReadOnlySession(Protocol):
 
 
 SessionFactory = Callable[[EngineConfig], ReadOnlySession]
+
+# The native package exposes one connection per process. A second engine
+# session must never initialize or shut down the first session's connection.
+_SDK_OWNER = Lock()
 
 
 def _load_sdk() -> Any:
@@ -111,6 +115,8 @@ class MT5ReadOnlySession:
                 self.__calls = self._invoke('read API binding', lambda: _ReadCalls(
                     sdk.initialize, sdk.account_info, sdk.terminal_info,
                     sdk.history_deals_get, sdk.shutdown))
+                if not _SDK_OWNER.acquire(blocking=False):
+                    raise ReadOnlySessionError('another engine session owns the MT5 connection')
                 self.__attempted = True
                 if self._invoke('initialize', self.__calls.initialize,
                                 timeout=self.__config.mt5_timeout_ms) is not True:
@@ -121,6 +127,11 @@ class MT5ReadOnlySession:
             except BaseException:
                 self._cleanup_after_error()
                 raise
+
+    @property
+    def connected(self) -> bool:
+        """Last known session status, available while a synchronous call is running."""
+        return self.__opened
 
     def _account(self) -> AccountInfo:
         value = self._invoke('account read', self.__calls.account_info)
@@ -183,5 +194,8 @@ class MT5ReadOnlySession:
             self.__opened = False
             calls, self.__calls = self.__calls, None
             self.__loader = None
-            if self.__attempted and calls is not None:
-                self._invoke('shutdown', calls.shutdown)
+            if self.__attempted:
+                try:
+                    self._invoke('shutdown', calls.shutdown)
+                finally:
+                    _SDK_OWNER.release()

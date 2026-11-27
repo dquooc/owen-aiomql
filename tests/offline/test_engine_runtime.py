@@ -52,8 +52,79 @@ class EngineRuntimeWiringTests(unittest.TestCase):
             self.assertEqual(runtime.run(), 0)
             runtime.shutdown()
             runtime.shutdown()
-            self.assertEqual(runtime.run(), 0)
+            with self.assertRaises(RuntimeError):
+                runtime.run()
             self.assertEqual((repr(runtime), hash(runtime)), before)
+
+    def test_health_transitions_and_cleanup_on_partial_open_failure(self):
+        from dataclasses import FrozenInstanceError
+        from aiomql_engine import compose_runtime
+        from aiomql_engine.config import EngineConfig, EngineMode
+
+        config = EngineConfig(mode=EngineMode.READ_ONLY, mt5_enabled=True,
+                              mt5_expected_login=123, mt5_expected_server='demo-server')
+        failure = RuntimeError('sensitive fixture from session')
+        session = Mock()
+        runtime = compose_runtime(config, session_factory=lambda config: session)
+        initial = runtime.health_snapshot()
+        self.assertEqual(initial.state, 'CREATED')
+        self.assertIsNone(initial.last_read_attempt_at)
+        self.assertEqual(initial.reconciliation, 'NOT_ATTEMPTED')
+        self.assertFalse(initial.checkpoint_known)
+        with self.assertRaises(FrozenInstanceError):
+            initial.state = 'FAILED'
+
+        def open_then_fail():
+            startup = runtime.health_snapshot()
+            self.assertEqual(startup.state, 'STARTING')
+            self.assertIsNone(startup.connected)
+            raise failure
+
+        session.open.side_effect = open_then_fail
+        session.shutdown.side_effect = RuntimeError('sensitive fixture from cleanup')
+        with self.assertRaises(RuntimeError) as caught:
+            runtime.run()
+        self.assertIs(caught.exception, failure)
+        result = runtime.health_snapshot()
+        self.assertEqual(result.state, 'FAILED')
+        self.assertEqual(result.last_error, 'STARTUP')
+        self.assertNotIn('sensitive fixture', repr(result))
+        runtime.shutdown()
+        session.shutdown.assert_called_once_with()
+        with self.assertRaises(RuntimeError):
+            runtime.run()
+
+    def test_two_engine_sessions_cannot_share_process_global_mt5_connection(self):
+        from aiomql_engine import compose_runtime
+        from aiomql_engine.config import EngineConfig, EngineMode
+        from aiomql_engine.mt5_readonly import MT5ReadOnlySession, ReadOnlySessionError
+        from test_engine_mt5_readonly import FakeSDK
+
+        sdk = FakeSDK()
+        config = EngineConfig(mode=EngineMode.READ_ONLY, mt5_enabled=True,
+                              mt5_expected_login=123, mt5_expected_server='demo-server')
+        def compose():
+            runtime = compose_runtime(config, session_factory=lambda c: MT5ReadOnlySession(c, sdk_loader=lambda: sdk))
+            self.addCleanup(runtime.shutdown)
+            return runtime
+
+        first, second = compose(), compose()
+        self.assertEqual(first.run(), 0)
+        with self.assertRaises(ReadOnlySessionError):
+            second.run()
+        second.shutdown()
+        self.assertEqual(sdk.events.count('shutdown'), 0)
+        self.assertTrue(first.health_snapshot().connected)
+        self.assertEqual(asyncio.run(first.read_only_session.account_info()).login, 123)
+        first.shutdown()
+        self.assertFalse(first.health_snapshot().connected)
+        self.assertEqual(first.health_snapshot().state, 'STOPPED')
+        third = compose()
+        self.assertEqual(third.run(), 0)
+        third.shutdown()
+        self.assertEqual(sdk.events.count(('initialize', 10000)), 2)
+        self.assertEqual(sdk.events.count('shutdown'), 2)
+        self.assertEqual(sdk.mutations, 0)
 
     def test_run_engine_preserves_runtime_status_and_always_shuts_down(self):
         from aiomql_engine import run_engine

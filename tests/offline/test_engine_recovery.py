@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Event, Thread
 import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID
@@ -112,6 +113,66 @@ class EngineRecoveryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             runtime.run()
         self.assertEqual((self.clock_calls, len(self.fetches())), (1, 1))
+
+    def test_cancellation_does_not_release_resources_while_native_read_is_in_flight(self):
+        entered, released, cancelled, done = (Event() for _ in range(4))
+        native_fetch = self.sdk.history_deals_get
+        runtime = self.compose()
+        outcome = []
+
+        def blocking_fetch(start, end):
+            entered.set()
+            if not released.wait(timeout=10):
+                raise AssertionError('test did not release native call')
+            return native_fetch(start, end)
+
+        async def run():
+            loop, task = asyncio.get_running_loop(), asyncio.current_task()
+            outcome.append((loop, task))
+            try:
+                await runtime.run_async()
+            except asyncio.CancelledError:
+                cancelled.set()
+
+        def worker():
+            try:
+                asyncio.run(run())
+            finally:
+                done.set()
+
+        self.sdk.history_deals_get = blocking_fetch
+        thread = Thread(target=worker)
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(timeout=5))
+            loop, task = outcome[0]
+            loop.call_soon_threadsafe(task.cancel)
+            with self.assertRaises(RuntimeError):
+                asyncio.run(runtime.run_async())
+            with self.assertRaises(RuntimeError):
+                runtime.shutdown()
+            self.assertFalse(done.is_set())
+            self.assertEqual(self.repositories[0].close_calls, 0)
+            self.assertNotIn('shutdown', self.sdk.events)
+            health = runtime.health_snapshot()
+            self.assertEqual(health.state, 'RUNNING')
+            self.assertIsNotNone(health.last_read_attempt_at)
+            self.assertIsNone(health.last_successful_read_at)
+        finally:
+            released.set()
+            thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(self.repositories[0].close_calls, 1)
+        self.assertEqual(self.sdk.events.count('shutdown'), 1)
+        self.assertEqual(len(self.fetches()), 1)
+        health = runtime.health_snapshot()
+        self.assertEqual(health.state, 'FAILED')
+        self.assertEqual(health.last_error, 'CANCELLED')
+        self.assertFalse(health.connected)
+        self.assertGreaterEqual(health.last_successful_read_at, health.last_read_attempt_at)
+        self.assertIsNone(runtime.recovery_assurance)
+        self.assertFalse(health.checkpoint_known)
 
     def test_restart_replays_duplicates_and_preserves_durable_original(self):
         first = self.compose()

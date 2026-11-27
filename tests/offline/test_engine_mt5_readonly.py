@@ -126,11 +126,11 @@ class EngineMT5ReadOnlyTests(unittest.TestCase):
         self.assertIn(('history', utc, utc), self.sdk.events)
 
     def test_invalid_or_excessive_history_ranges_fail_before_fetch(self):
+        session = self.session()
+        session.open()
         for start, end in ((self.start.replace(tzinfo=None), self.end),
                            (self.end, self.start), (self.start, self.start + timedelta(days=8))):
             with self.subTest(start=start):
-                session = self.session()
-                session.open()
                 with self.assertRaises((ValueError, self.Error)):
                     self.history(session, start=start, end=end)
         self.assertFalse(any(isinstance(e, tuple) and e[0] == 'history' for e in self.sdk.events))
