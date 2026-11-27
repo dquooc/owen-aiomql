@@ -255,6 +255,41 @@ class EngineRecoveryTests(unittest.TestCase):
         self.assertEqual(self.repositories[0].close_calls, 1)
         self.assertEqual(self.sdk.events.count('shutdown'), 1)
 
+    def test_reconciliation_exception_retains_ingested_deal_and_closes_resources(self):
+        module = sys.modules[f'{self.ledger.__name__}.reconciliation']
+        failure = RuntimeError('test reconciliation failure')
+        runtime = self.compose()
+        with patch.object(module, 'evaluate_reconciliation', side_effect=failure):
+            with self.assertRaises(RuntimeError) as caught:
+                runtime.run()
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(runtime.recovery_status, 'FAILED')
+        self.assertEqual(self.repositories[0].close_calls, 1)
+        self.assertEqual(self.sdk.events.count('shutdown'), 1)
+        self.assertEqual(len(self.fetches()), 1)
+        with self.reopen() as repository:
+            self.assertIsNotNone(repository.get(self.account.mt5_account_id, 9001))
+            self.assertIsNone(repository.get_checkpoint(self.account.mt5_account_id))
+
+    def test_failed_composition_preserves_primary_failure_when_repository_close_fails(self):
+        primary = RuntimeError('test factory failure')
+        close = Mock(side_effect=RuntimeError('test cleanup failure'))
+
+        def repository_factory(path):
+            repository = self.repository(path)
+            original_close = repository.close
+            def close_then_fail():
+                original_close()
+                close()
+            repository.close = close_then_fail
+            return repository
+
+        with self.assertRaises(RuntimeError) as caught:
+            self.compose(repository_factory=repository_factory, session_factory=Mock(side_effect=primary))
+        self.assertIs(caught.exception, primary)
+        close.assert_called_once_with()
+        self.assertEqual(self.sdk.events, [])
+
     def test_run_engine_finally_closes_real_dependencies_for_pending_and_failed(self):
         from aiomql_engine import run_engine
         from aiomql_engine.mt5_readonly import MT5ReadOnlySession

@@ -47,8 +47,11 @@ class OneShotRecovery:
                     or (self.account.broker_namespace, self.account.server, self.account.login) !=
                     (config.recovery_broker_namespace, config.mt5_expected_server, config.mt5_expected_login)):
                 raise ValueError('configured account is not registered in the selected ledger')
-        except BaseException:
-            self.close()
+        except BaseException as error:
+            try:
+                self.close()
+            except BaseException:
+                error.add_note('Recovery repository cleanup also failed; details withheld.')
             raise
 
     async def execute(self, session):

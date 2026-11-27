@@ -33,13 +33,16 @@ def compose_runtime(config: EngineConfig | None = None, *, session_factory: Sess
                 runtime = build_runtime(decision, read_only_session=session)
             else:
                 runtime = build_runtime(decision, read_only_session=session, recovery=recovery)
-        except BaseException:
+        except BaseException as error:
             try:
-                if recovery is not None:
-                    recovery.close()
-            finally:
-                if session is not None:
-                    session.shutdown()
+                try:
+                    if recovery is not None:
+                        recovery.close()
+                finally:
+                    if session is not None:
+                        session.shutdown()
+            except BaseException:
+                error.add_note('Engine resource cleanup also failed; details withheld.')
             raise
     else:
         runtime = build_runtime(decision)
@@ -49,8 +52,8 @@ def compose_runtime(config: EngineConfig | None = None, *, session_factory: Sess
             'startup capabilities offline=%s dry_run=%s read_only=%s mt5_connection=%s read_only_mt5=%s recovery=%s orders=%s live=%s',
             decision.offline_runtime, runtime.policy.dry_run, runtime.policy.read_only, decision.mt5_connection,
             decision.read_only_mt5, decision.recovery_execution, decision.order_submission, decision.live_trading)
-    except BaseException:
-        runtime.shutdown()
+    except BaseException as error:
+        _shutdown_after_failure(runtime, error)
         raise
     return runtime
 
@@ -67,9 +70,18 @@ def run_engine(config: EngineConfig | None = None, *, session_factory: SessionFa
         status = runtime.run()
         if isinstance(runtime, EngineRuntime) and runtime.recovery_status is not RecoveryStatus.NOT_REQUESTED:
             getLogger('aiomql_engine.recovery').info('recovery status=%s', runtime.recovery_status.value)
-        return status
-    finally:
+    except BaseException as error:
+        _shutdown_after_failure(runtime, error)
+        raise
+    runtime.shutdown()
+    return status
+
+
+def _shutdown_after_failure(runtime: EngineRuntime, error: BaseException) -> None:
+    try:
         runtime.shutdown()
+    except BaseException:
+        error.add_note('Engine resource cleanup also failed; details withheld.')
 
 
 def main() -> int:
