@@ -2,7 +2,7 @@
 
 > **Purpose:** Transfer the complete working context of the AIOMQL/MT5 Engine project into Codex so work can continue without reconstructing the roadmap from chat history.
 >
-> **Updated:** 2026-11-03
+> **Updated:** 2026-11-28
 >
 > **Local Windows repository:** `E:\BLC\Dev_AI_MT5`
 >
@@ -249,11 +249,18 @@ A13 Build AIOMQL_Engine.exe                   COMPLETE ON WINDOWS
 A14 Local Release Readiness                   OFFLINE/LOCAL CHECKS COMPLETED
 A15 Final Local Acceptance                    OFFLINE RELEASE + BOUNDED
                                               MT5 LIVE READ-ONLY ACCEPTED
+A16 Engine read-only MT5 session               ACCEPTED
+A17 One-shot durable read-only recovery        OFFLINE VERIFIED / NATIVE PENDING
+A18 Explicit runtime lifecycle and health      OFFLINE VERIFIED / NATIVE PENDING
+A19.1 Windows release provenance              OFFLINE VERIFIED
+A19.2 Windows packaged release                 NATIVE PENDING
 ```
 
-A10.1 and A10.2 have passed on Windows. The accepted release remains scoped to
-offline/local execution and explicit bounded live read-only tests; it does not
-activate an MT5 runtime service, automatic recovery, or broker writes.
+A10.1 and A10.2 passed on Windows. The Phase 2 branch preserves the provisional
+A17 (`c4c7322`) and A19.1 (`b311cf5`) commits and adds verified offline changes.
+The new Windows Python 3.13.18 run recorded 794 passes and one expected symlink
+skip in 795 offline tests. See the [Phase 2 native checklist](docs/engine.md#phase-2-windows-acceptance-checklist)
+and [release provenance](docs/windows_release_provenance.md).
 
 ---
 
@@ -1361,6 +1368,9 @@ Never let Cloud claim live MT5 acceptance.
 # 24. CURRENT ACCEPTANCE / WORKTREE STATE
 
 ## A10 closed — no new phase started
+
+This subsection records the historical A10 handoff. For current acceptance and
+development status, see section 6.
 
 The reviewed A10 result is **ACCEPTED in the bounded live read-only scope**.
 Both live tests passed and the pre/post offline suites each passed 702/702.

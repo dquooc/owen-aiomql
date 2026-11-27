@@ -66,6 +66,19 @@ class EnginePackagingTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 9)
         main.assert_called_once_with()
 
+    def test_cli_entrypoints_do_not_print_unhandled_dependency_details(self):
+        failure = RuntimeError('sensitive dependency fixture')
+        with patch('aiomql_engine.entrypoint.main', side_effect=failure), \
+                patch('aiomql_engine.main', side_effect=failure):
+            for entrypoint in (lambda: runpy.run_module('aiomql_engine', run_name='__main__'),
+                               lambda: runpy.run_path(str(ENTRY), run_name='__main__')):
+                stream = io.StringIO()
+                with contextlib.redirect_stderr(stream), self.assertRaises(SystemExit) as raised:
+                    entrypoint()
+                self.assertEqual(raised.exception.code, 1)
+                self.assertIn('details withheld', stream.getvalue())
+                self.assertNotIn(str(failure), stream.getvalue())
+
     def test_no_data_collection_or_credentials_and_no_embedded_machine_paths(self):
         import ast
         build = self.builder()

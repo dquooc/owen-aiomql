@@ -465,10 +465,63 @@ Windows native runner is prepared in `tools/windows/accept_a17_readonly.py`
 with fake-SDK contract tests; it has not run against native MT5. No production
 database migration is part of this implementation.
 
-Offline implementation verification (2026-11-03): **29/29 focused A17 PASS**,
-**523/523 A1–A4 regression PASS**, and **763/763 full offline PASS** (11.926s),
-all exit 0, no skips. RED/GREEN was observed before implementation and for the
-environment-loaded pending-status diagnostic. The A17 fake SDK mutation counter
-stayed zero; `git diff --check` passed. A17 remains uncommitted pending review and
-separate Windows native acceptance. A16 commit `95d1b7f` was pushed independently
-before this implementation; no A17 code was pushed.
+Phase 2 verification on 2026-11-28 used Windows Python 3.13.18. All 35 focused
+A17 tests and all 525 focused ledger tests passed. The provisional source is in
+`c4c7322`. Phase 2 tests also confirm that cleanup preserves the original
+startup or reconciliation failure and that earlier committed deals remain
+durable. Windows-native acceptance remains pending.
+
+## A18 explicit runtime lifecycle and health
+
+Compose a fresh runtime for each invocation. Call `run()` from synchronous
+code or `await run_async()` for recovery from an existing event loop. A runtime
+starts in `CREATED`, enters `STARTING` during startup and reports `RUNNING` once
+startup succeeds. A failed recovery result reports `DEGRADED` and retains its
+existing return code. An operational exception or cancellation releases owned
+resources and reports `FAILED`. Explicit shutdown passes through `STOPPING`
+to `STOPPED`, or to `FAILED` if cleanup raises. Shutdown is idempotent and any
+new run after leaving `CREATED` raises `RuntimeLifecycleError`.
+
+Each runtime owns its repository and its session. A supplied factory must
+return an exclusively owned session. The native adapter allows one engine-owned
+MT5 session per process. A competing runtime fails before native initialization
+and cannot shut down the owner. Shutdown rejects an active runtime operation.
+Native SDK calls execute synchronously on the calling thread. An asyncio
+cancellation is delivered when control returns to a cancellation point. No
+worker, retry, reconnect, or polling is started. Coordination with another
+process or legacy SDK client requires external isolation.
+
+`runtime.health_snapshot()` returns an immutable `RuntimeHealth` value without
+I/O. Connection status is the last known session status, with `None` for an
+unknown state. The UTC timestamps record entry into the bounded history source
+and its successful return. Later ingestion guards, storage and reconciliation
+have their own outcomes. The snapshot carries only a fixed error category. It
+reports `NOT_ATTEMPTED` when reconciliation produced no result because it was
+skipped, and `UNKNOWN` if the downstream operation raised after source evidence
+was produced. `checkpoint_known` distinguishes an unavailable boundary from a
+known absence of a checkpoint. A completed-through value comes from the ledger
+result and survives shutdown in the snapshot.
+
+All 41 focused runtime and read-only session tests passed. An integration test
+also observed one guarded fetch, `INDETERMINATE` reconciliation, and an
+unchanged pre-existing checkpoint after reopening SQLite. The full offline
+suite ran 795 tests, with 794 passed and one skipped because Windows did not
+permit creating a symlink. The native A17/A18 runner remains pending.
+
+## Phase 2 Windows acceptance checklist
+
+- Use a connected, already authenticated Windows MT5 demo terminal and a
+  dedicated `a17_acceptance.sqlite3` inside the project with a pre-registered
+  matching account and no checkpoint. Supply explicit read-only recovery
+  settings and opt in only for the runner process as documented in
+  [Windows tooling](../tools/windows/README.md#phase-2-source-level-native-acceptance).
+- Run `python -B tools/windows/accept_a17_readonly.py`. Confirm one bounded
+  history fetch, the expected account guards, an indeterminate result, an
+  unchanged checkpoint, and a stopped and disconnected runtime. The sanitized
+  report must record zero native writes and zero trapped mutation attempts.
+- After A17/A18 native verification, use a clean exclusive checkout and the
+  approved Windows toolchain for A19.2. Build and verify the full `onedir`
+  bootstrap artifact and its sidecar, then run the packaged default smoke.
+  The current bootstrap excludes MetaTrader5. A packaged MT5 read-only smoke
+  requires separately approved SDK and ledger packaging. See the
+  [release provenance procedure](windows_release_provenance.md).

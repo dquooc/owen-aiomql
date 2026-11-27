@@ -1,6 +1,8 @@
 """Explicit offline/read-only engine composition and synchronous lifecycle."""
 
+from collections.abc import Callable
 from logging import getLogger
+import sys
 
 from .config import EngineConfig, load_config
 from .logging import configure_logging
@@ -90,3 +92,12 @@ def main() -> int:
         return run_engine()
     except KeyboardInterrupt:
         return 130
+
+
+def run_cli(entrypoint: Callable[[], int]) -> int:
+    """Keep raw dependency exceptions out of command-line diagnostics."""
+    try:
+        return entrypoint()
+    except Exception:
+        print('Engine execution failed; details withheld.', file=sys.stderr)
+        return 1

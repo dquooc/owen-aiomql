@@ -54,6 +54,8 @@ class A17AcceptanceRunnerTests(unittest.TestCase):
         self.assertEqual(report['result'], 'PASS')
         self.assertEqual(report['history_calls'], 1)
         self.assertEqual(report['recovery_status'], 'PENDING_RECONCILIATION')
+        self.assertEqual(report['runtime_state'], 'STOPPED')
+        self.assertFalse(report['runtime_connected'])
         self.assertFalse(report['checkpoint_advanced'])
         self.assertEqual(self.sdk.events.count('shutdown'), 1)
         with closing(self.ledger.SQLiteDealRepository(self.path)) as repository:

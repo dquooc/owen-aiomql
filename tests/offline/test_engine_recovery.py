@@ -236,6 +236,35 @@ class EngineRecoveryTests(unittest.TestCase):
         self.assertEqual(self.fetches(), [('history', checkpoint_time - timedelta(minutes=2), self.end)])
         self.assertEqual(runtime.recovery_result.checkpoint_before, runtime.recovery_result.checkpoint_after)
 
+    def test_runtime_health_keeps_a_guarded_read_separate_from_checkpoint_completion(self):
+        checkpoint_time = self.end - timedelta(hours=1)
+        with self.reopen() as repository:
+            before = repository.advance_checkpoint(self.account, checkpoint_time)
+        runtime = self.compose(replace(self.config, recovery_overlap=timedelta(minutes=2)))
+        initial = runtime.health_snapshot()
+        self.assertEqual(runtime.run(), 0)
+        running = runtime.health_snapshot()
+        self.assertTrue(running.connected)
+        self.assertEqual(running.state, 'RUNNING')
+        self.assertEqual(running.reconciliation, 'INDETERMINATE')
+        self.assertIsNone(running.last_error)
+        self.assertGreaterEqual(running.last_successful_read_at, running.last_read_attempt_at)
+        self.assertTrue(running.checkpoint_known)
+        self.assertEqual(running.checkpoint_completed_through, checkpoint_time)
+        self.assertEqual(initial.state, 'CREATED')
+        self.assertFalse(initial.checkpoint_known)
+        self.assertEqual(self.fetches(), [('history', checkpoint_time - timedelta(minutes=2), self.end)])
+
+        runtime.shutdown()
+        stopped = runtime.health_snapshot()
+        self.assertEqual(stopped.state, 'STOPPED')
+        self.assertFalse(stopped.connected)
+        self.assertEqual(stopped.reconciliation, 'INDETERMINATE')
+        self.assertEqual(stopped.checkpoint_completed_through, checkpoint_time)
+        self.assertEqual(self.sdk.events.count('shutdown'), 1)
+        with self.reopen() as repository:
+            self.assertEqual(repository.get_checkpoint(self.account.mt5_account_id), before)
+
     def test_unknown_identity_rejected_and_repository_closed_before_session_creation(self):
         with self.assertRaises(ValueError):
             self.compose(replace(self.config, recovery_broker_namespace='unknown'),
@@ -296,6 +325,15 @@ class EngineRecoveryTests(unittest.TestCase):
         self.assertEqual(runtime.run(), 1)
         self.assertEqual(runtime.recovery_status, 'FAILED')
         self.assertIs(runtime.recovery_result.outcome, self.ledger.RecoveryOutcome.FAILED)
+        health = runtime.health_snapshot()
+        self.assertEqual(health.state, 'DEGRADED')
+        self.assertEqual(health.last_error, 'RECOVERY')
+        self.assertFalse(health.connected)
+        self.assertEqual(health.reconciliation, 'NOT_ATTEMPTED')
+        self.assertIsNotNone(health.last_read_attempt_at)
+        self.assertIsNone(health.last_successful_read_at)
+        self.assertTrue(health.checkpoint_known)
+        self.assertIsNone(health.checkpoint_completed_through)
         runtime.shutdown()
         self.assertEqual(self.repositories[0].close_calls, 1)
 

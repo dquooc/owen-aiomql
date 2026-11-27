@@ -22,6 +22,7 @@ from aiomql_engine import compose_runtime
 from aiomql_engine.config import load_config
 from aiomql_engine.ledger_api import load_ledger
 from aiomql_engine.mt5_readonly import MT5ReadOnlySession
+from aiomql_engine.runtime_status import ReconciliationState, RuntimeState
 from aiomql_engine.safety import evaluate_startup_safety
 
 
@@ -102,7 +103,8 @@ def run_acceptance(config, *, sdk_loader=None, horizon=None):
         try:
             runtime = compose_runtime(config, session_factory=lambda c: MT5ReadOnlySession(c, sdk_loader=lambda: wrapper),
                                       recovery_clock=lambda: end)
-            require(events == [], 'composition has no native effects')
+            require(events == [] and runtime.health_snapshot().state is RuntimeState.CREATED,
+                    'composition has no native effects')
             status = runtime.run()
             result = runtime.recovery_result
             require(status == 0 and runtime.recovery_status == 'PENDING_RECONCILIATION',
@@ -116,6 +118,12 @@ def run_acceptance(config, *, sdk_loader=None, horizon=None):
                     'native source assurance')
             require(result.checkpoint_before == result.checkpoint_after == before,
                     'no checkpoint advancement')
+            health = runtime.health_snapshot()
+            require(health.state is RuntimeState.RUNNING and health.connected is True
+                    and health.last_read_attempt_at is not None and health.last_successful_read_at is not None
+                    and health.last_error is None and health.reconciliation is ReconciliationState.INDETERMINATE
+                    and health.checkpoint_known and health.checkpoint_completed_through is None,
+                    'runtime health during pending reconciliation')
         finally:
             if runtime is not None:
                 runtime.shutdown()
@@ -127,8 +135,12 @@ def run_acceptance(config, *, sdk_loader=None, horizon=None):
             'durable checkpoint and deterministic cleanup')
     require(events.count('account') >= 3 and not attempted_writes,
             'account guards and zero broker mutations')
+    stopped = runtime.health_snapshot()
+    require(stopped.state is RuntimeState.STOPPED and stopped.connected is False,
+            'runtime stopped and disconnected')
     return {'result': 'PASS', 'recovery_status': 'PENDING_RECONCILIATION',
             'reconciliation': 'INDETERMINATE', 'source_assurance': 'CALL_COMPLETED_UNVERIFIED',
+            'runtime_state': stopped.state.value, 'runtime_connected': stopped.connected,
             'history_calls': 1, 'checkpoint_advanced': False,
             'retrieved_deals': result.ingestion_report.retrieved,
             'inserted_deals': result.ingestion_report.inserted,

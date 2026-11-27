@@ -97,10 +97,10 @@ Cloud/Linux checks cover launcher imports, script syntax/structure, mocked comma
 construction, the OS guard and offline regression only. They do not validate a
 Windows binary, bundled SDK, terminal connection, signing or deployment.
 
-## A17 source-level native acceptance preparation
+## Phase 2 source-level native acceptance
 
-`accept_a17_readonly.py` is a separate opt-in Windows runner for the uncommitted
-A17 source. It requires a logged-in, connected demo terminal and an existing
+`accept_a17_readonly.py` is the opt-in Windows runner for A17 recovery and A18
+runtime health. It requires a logged-in, connected demo terminal and an existing
 `a17_acceptance.sqlite3` inside this checkout. Provision that dedicated ledger
 with the accepted SQLite repository API and a persisted `AccountRef` matching the
 explicit `AIOMQL_ENGINE_RECOVERY_BROKER_NAMESPACE`, expected server and login.
@@ -116,8 +116,10 @@ process only, set `AIOMQL_RUN_A17_NATIVE_TESTS=1` and run
 `python -B tools/windows/accept_a17_readonly.py`. Clear the opt-in afterward.
 
 The runner performs one source-history fetch, checks demo identity at native
-read boundaries, traps `order_send`, checks the pending reconciliation result
-and unchanged durable checkpoint, then closes session and repository. Its JSON
-report excludes account identifiers and database paths. It does not run the
-legacy live suite or prove packaged executable support. Native A17 acceptance
-remains pending until this runner and the offline regression pass on Windows.
+read boundaries, traps `order_send`, and checks pending reconciliation and the
+unchanged durable checkpoint. It verifies runtime health before startup, during
+pending reconciliation, and after shutdown. Its JSON report excludes account
+identifiers and database paths. A17 and A18 native verification remain pending
+until this runner passes against an actual Windows demo terminal. Packaged
+release acceptance is tracked separately in the
+[Phase 2 checklist](../../docs/engine.md#phase-2-windows-acceptance-checklist).
