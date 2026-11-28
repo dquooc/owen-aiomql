@@ -5,13 +5,14 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src'))
 
@@ -125,6 +126,22 @@ class EngineMT5ReadOnlyTests(unittest.TestCase):
                 self.session().open()
         self.assertEqual(self.sdk.events.count('shutdown'), 2)
 
+    def test_loader_failure_does_not_close_owner_and_confirmed_shutdown_allows_next_session(self):
+        owner = self.session()
+        owner.open()
+        contender = self.Session(self.config, sdk_loader=Mock(side_effect=OSError('unavailable')))
+        with self.assertRaises(self.Error):
+            contender.open()
+        contender.shutdown()
+        self.assertTrue(owner.connected)
+        self.assertNotIn('shutdown', self.sdk.events)
+        owner.shutdown()
+        fresh = self.session()
+        fresh.open()
+        fresh.shutdown()
+        self.assertEqual(self.sdk.events.count(('initialize', 10000)), 2)
+        self.assertEqual(self.sdk.events.count('shutdown'), 2)
+
     def test_session_construction_is_lazy_and_open_shutdown_are_once(self):
         session = self.session()
         self.assertEqual((self.loads, self.sdk.events), (0, []))
@@ -207,18 +224,113 @@ class EngineMT5ReadOnlyTests(unittest.TestCase):
         self.assertNotIn('fake-password-secret', str(caught.exception))
         self.assertEqual(self.sdk.events.count('shutdown'), 1)
 
-    def test_shutdown_exception_is_sanitized_and_never_retried(self):
-        def fail():
-            self.sdk.events.append('shutdown')
-            raise RuntimeError('fake-password-secret')
-        self.sdk.shutdown = fail
-        session = self.session()
-        session.open()
-        with self.assertRaises(self.Error) as caught:
-            session.shutdown()
-        self.assertNotIn('fake-password-secret', str(caught.exception))
-        session.shutdown()
-        self.assertEqual(self.sdk.events.count('shutdown'), 1)
+    def _assert_poison_failure(self, case):
+        script = r'''
+import asyncio
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from aiomql_engine.config import EngineConfig, EngineMode
+from aiomql_engine.mt5_readonly import MT5ReadOnlySession, ReadOnlySessionError
+
+case = sys.argv[1]
+config = EngineConfig(mode=EngineMode.READ_ONLY, mt5_enabled=True,
+                      mt5_expected_login=123, mt5_expected_server='demo-server')
+sentinel = 'synthetic SDK detail'
+sdk = SimpleNamespace(
+    initialize=Mock(return_value=case != 'startup'),
+    account_info=Mock(return_value=SimpleNamespace(login=123, server='demo-server')),
+    terminal_info=Mock(return_value=SimpleNamespace(connected=True)),
+    history_deals_get=Mock(return_value=()),
+    shutdown=Mock(),
+)
+if case == 'status':
+    sdk.shutdown.return_value = False
+elif case in ('interrupt', 'cancellation'):
+    sdk.shutdown.side_effect = KeyboardInterrupt(sentinel)
+else:
+    sdk.shutdown.side_effect = RuntimeError(sentinel)
+
+owner = MT5ReadOnlySession(config, sdk_loader=lambda: sdk)
+if case == 'startup':
+    operation = owner.open
+    expected = 'initialization failed'
+else:
+    owner.open()
+    if case == 'read':
+        sdk.account_info.side_effect = RuntimeError(sentinel)
+        operation = lambda: asyncio.run(owner.account_info())
+        expected = 'MT5 read failed'
+    elif case == 'cancellation':
+        async def cancel_read():
+            task = asyncio.create_task(owner.account_info())
+            await asyncio.sleep(0)
+            task.cancel()
+            await task
+        operation = lambda: asyncio.run(cancel_read())
+        expected = None
+    else:
+        operation = owner.shutdown
+        expected = 'shutdown'
+
+try:
+    operation()
+except (ReadOnlySessionError, KeyboardInterrupt, asyncio.CancelledError) as error:
+    if case == 'interrupt':
+        assert isinstance(error, KeyboardInterrupt) and sentinel not in str(error)
+    elif case == 'cancellation':
+        assert isinstance(error, asyncio.CancelledError)
+    else:
+        assert isinstance(error, ReadOnlySessionError)
+        assert expected in str(error) and sentinel not in str(error)
+    if case in ('startup', 'read', 'cancellation'):
+        assert error.__notes__ == ['MT5 shutdown unconfirmed; this process cannot reopen MT5.']
+else:
+    raise AssertionError('uncertain shutdown did not surface')
+
+owner.shutdown()
+owner.shutdown()
+assert sdk.shutdown.call_count == 1
+for _ in range(2):
+    contender_sdk = SimpleNamespace(**vars(sdk))
+    contender_sdk.initialize = Mock(return_value=True)
+    contender_sdk.shutdown = Mock()
+    contender = MT5ReadOnlySession(config, sdk_loader=lambda: contender_sdk)
+    try:
+        contender.open()
+    except ReadOnlySessionError:
+        pass
+    else:
+        raise AssertionError('MT5 reopened after uncertain shutdown')
+    contender.shutdown()
+    contender_sdk.initialize.assert_not_called()
+    contender_sdk.shutdown.assert_not_called()
+'''
+        response = subprocess.run(
+            [sys.executable, '-B', '-c', script, case], cwd=Path(__file__).resolve().parents[2],
+            env={**os.environ, 'PYTHONPATH': str(Path(__file__).resolve().parents[2] / 'src')},
+            text=True, capture_output=True, timeout=15,
+        )
+        self.assertEqual(response.returncode, 0, response.stderr)
+
+    def test_poison_after_raised_shutdown(self):
+        self._assert_poison_failure('shutdown')
+
+    def test_poison_after_unexpected_shutdown_status(self):
+        self._assert_poison_failure('status')
+
+    def test_poison_after_interrupted_shutdown(self):
+        self._assert_poison_failure('interrupt')
+
+    def test_poison_after_failed_initialize_preserves_startup_error(self):
+        self._assert_poison_failure('startup')
+
+    def test_poison_after_failed_read_preserves_read_error(self):
+        self._assert_poison_failure('read')
+
+    def test_poison_after_failed_cleanup_preserves_cancellation(self):
+        self._assert_poison_failure('cancellation')
 
     def test_initialize_cancellation_closes_once(self):
         self.sdk.failure = asyncio.CancelledError()
