@@ -143,10 +143,10 @@ python -B tools/windows/release_engine.py --mode integrated-read-only
 python -B tools/windows/release_provenance.py --bundle dist/integrated-read-only/AIOMQL_Engine --manifest dist/integrated-read-only/AIOMQL_Engine.release.json
 ```
 
-The existing `--mode offline-only` remains the default and keeps its output
-paths and version 1 manifest. The integrated output uses manifest version 2
-with an explicit build mode, the pinned MetaTrader5 and NumPy versions, and
-hashes for the complete bundle. The builder collects the native SDK, its NumPy
+The `--mode offline-only` default keeps its output paths. The integrated
+manifest records the build mode, pinned MetaTrader5 and NumPy versions, and
+hashes for the complete bundle. Historical offline and integrated manifests
+use schemas 1 and 2 respectively. New official builds use [schema 3](#official-builds-with-verified-project-source). The builder collects the native SDK, its NumPy
 dependency, SQLite support, and the isolated ledger source modules. The ledger
 loader retains its private package namespace. Keep the `_internal` directory
 with the executable and keep the sidecar beside the whole bundle.
@@ -207,3 +207,24 @@ symlink test was skipped because Windows did not permit symlink creation.
 The A20 integration branch preserves the eight commits between remote
 `main` at `95d1b7f1ae1209e359770dcdfe99bf373d919801` and the accepted A19.3 source.
 Live trading readiness remains outside Phase 2 acceptance.
+
+
+## Official builds with verified project source
+
+New official builds use manifest schema version 3 for both profiles.
+Each `project_sources` record contains the repo-relative path, Git blob ID,
+and SHA-256 of the exact staged bytes. Legacy manifests remain verifiable
+in their original schemas. The verifier checks that the integrated ledger
+file set and hashes match the staged source records.
+
+The builder audits the Python source trees against the checked-out commit.
+It rejects missing, modified, linked, extra, and ignored Python modules,
+and stages only the required project files directly from Git blobs.
+Windows CRLF checkout conversion is allowed, and staging uses canonical blob
+bytes. PyInstaller reads only the staged project tree, and its analysis
+and staged bytes are checked again before a manifest is emitted. The pinned
+SDK and NumPy are external toolchain dependencies recorded separately.
+
+An interrupted or otherwise unconfirmed native MT5 shutdown keeps the
+process-wide ownership lock held. Subsequent MT5 sessions require a fresh
+engine process. The shutdown failure carries a sanitized diagnostic.

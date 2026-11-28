@@ -1,6 +1,8 @@
 """A19.1 fake-bundle contracts; never invoke PyInstaller or native MT5."""
 
+from contextlib import nullcontext
 from copy import deepcopy
+from hashlib import sha256
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -235,7 +237,11 @@ class ReleaseProvenanceTests(unittest.TestCase):
         (dist_bundle / '_internal/python313.dll').write_bytes(b'abc')
         for official in (True, False):
             source = dict(self.source, dirty=not official)
-            with patch.object(release_engine.build_engine, 'ROOT', self.folder), \
+            staged = Mock(records=tuple(
+                {'path': name, 'git_blob': '1' * 40, 'sha256': sha256(b'fixture').hexdigest()}
+                for name in ('src/aiomql_engine/__init__.py', 'tools/windows/engine_entry.py')))
+            with patch.object(release_engine, 'stage_release_source', return_value=nullcontext(staged)), \
+                    patch.object(release_engine.build_engine, 'ROOT', self.folder), \
                     patch.object(release_engine, 'git_source', return_value=source), \
                     patch.object(release_engine, 'collect_toolchain', return_value=self.toolchain), \
                     patch.object(release_engine.build_engine, 'main', return_value=0):
@@ -300,13 +306,16 @@ class ReleaseBuildGateTests(unittest.TestCase):
         import release_engine
         clean = {'commit': '95d1b7f1ae1209e359770dcdfe99bf373d919801', 'dirty': False}
         toolchain = {'python': '3.13.18', 'pyinstaller': '6.16.0', 'dependencies': {}}
-        with patch.object(release_engine, 'git_source', return_value=clean), \
+        staging = lambda *args, **kwargs: nullcontext(Mock())
+        with patch.object(release_engine, 'stage_release_source', side_effect=staging), \
+                patch.object(release_engine, 'git_source', return_value=clean), \
                 patch.object(release_engine, 'collect_toolchain', return_value=toolchain), \
                 patch.object(release_engine.build_engine, 'main', return_value=7), \
                 patch.object(release_engine, 'write_manifest', side_effect=AssertionError('manifest')):
             self.assertEqual(release_engine.build_release(ROOT), 7)
         changed = dict(clean, commit='1' * 40)
-        with patch.object(release_engine, 'git_source', side_effect=[clean, changed]), \
+        with patch.object(release_engine, 'stage_release_source', side_effect=staging), \
+                patch.object(release_engine, 'git_source', side_effect=[clean, changed]), \
                 patch.object(release_engine, 'collect_toolchain', return_value=toolchain), \
                 patch.object(release_engine.build_engine, 'main', return_value=0), \
                 patch.object(release_engine, 'write_manifest', side_effect=AssertionError('manifest')):

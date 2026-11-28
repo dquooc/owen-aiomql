@@ -12,6 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
+sys.path.insert(0, str(ROOT / 'tools/windows'))
 BUILD = ROOT / 'tools/windows/build_engine.py'
 ENTRY = ROOT / 'tools/windows/engine_entry.py'
 
@@ -37,11 +38,13 @@ class EnginePackagingTests(unittest.TestCase):
 
     def test_integrated_build_collects_only_ledger_sources_and_explicit_runtime_dependencies(self):
         build = self.builder()
-        command = build.build_command(build.BuildMode.INTEGRATED)
+        sources = sorted((ROOT / 'src/aiomql/ledger').glob('*.py'))
+        tracked = [file.relative_to(ROOT).as_posix() for file in sources]
+        with patch.object(build, 'checkout_ledger_paths', return_value=tracked):
+            command = build.build_command(build.BuildMode.INTEGRATED)
         values = lambda flag: [command[i + 1] for i, value in enumerate(command) if value == flag]
         self.assertEqual(values('--exclude-module'), ['aiomql'])
         self.assertEqual(set(values('--hidden-import')), {'MetaTrader5', 'numpy', 'sqlite3', 'decimal', 'uuid'})
-        sources = sorted((ROOT / 'src/aiomql/ledger').glob('*.py'))
         self.assertTrue(sources)
         self.assertEqual(values('--add-data'), [f'{file}:aiomql/ledger' for file in sources])
         self.assertEqual(values('--distpath'), [str(ROOT / 'dist/integrated-read-only')])
@@ -101,10 +104,10 @@ class EnginePackagingTests(unittest.TestCase):
         self.assertEqual(command[command.index('--exclude-module') + 1], 'MetaTrader5')
         for path in (BUILD, ENTRY):
             text = path.read_text()
-            for forbidden in ('order_send', 'history_deals_get', '.env', 'password', 'MetaQuotes', 'tests/live', '.sqlite3'):
+            for forbidden in ('order_send', 'history_deals_get', 'password', 'MetaQuotes', 'tests/live', '.sqlite3'):
                 self.assertNotIn(forbidden, text)
             for node in ast.walk(ast.parse(text)):
-                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value != '/':
                     self.assertFalse(node.value.startswith(('/', 'C:\\', 'D:\\')))
         self.assertFalse(any('.env' in arg or '.sqlite3' in arg for arg in command))
 

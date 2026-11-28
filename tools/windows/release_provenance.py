@@ -20,6 +20,7 @@ import tempfile
 import unicodedata
 
 from build_engine import BuildMode, INTEGRATED_DEPENDENCIES
+from release_source import ENGINE, ENTRY, LEDGER, ProvenanceError
 
 BUILD_DEPENDENCIES = ('altgraph', 'packaging', 'pefile', 'pyinstaller-hooks-contrib',
                       'pywin32-ctypes', 'setuptools')
@@ -39,8 +40,6 @@ _RESERVED = {'con', 'prn', 'aux', 'nul', *(f'com{i}' for i in range(1, 10)),
              *(f'lpt{i}' for i in range(1, 10))}
 
 
-class ProvenanceError(ValueError):
-    """A bounded diagnostic; never includes local paths or tool output."""
 
 
 def _require(condition, stage):
@@ -172,10 +171,18 @@ def collect_toolchain(mode=BuildMode.OFFLINE):
 def _validate_header(manifest):
     _require(type(manifest) is dict, 'metadata fields')
     version = manifest.get('schema_version')
-    _require(type(version) is int and version in (1, 2), 'metadata schema version')
-    mode = BuildMode.OFFLINE if version == 1 else BuildMode.INTEGRATED
-    _require(set(manifest) == (_FIELDS if version == 1 else _FIELDS | {'build_mode'}), 'metadata fields')
-    _require(version == 1 or manifest['build_mode'] == mode.value, 'build mode')
+    _require(type(version) is int and version in (1, 2, 3), 'metadata schema version')
+    fields = _FIELDS if version == 1 else _FIELDS | {'build_mode'}
+    if version == 3:
+        fields = fields | {'project_sources'}
+    _require(set(manifest) == fields, 'metadata fields')
+    if version == 3:
+        _require(manifest['build_mode'] in (BuildMode.OFFLINE.value, BuildMode.INTEGRATED.value)
+                 and manifest['release_kind'] == 'official', 'staged official build mode')
+        mode = BuildMode(manifest['build_mode'])
+    else:
+        mode = BuildMode.OFFLINE if version == 1 else BuildMode.INTEGRATED
+        _require(version == 1 or manifest['build_mode'] == mode.value, 'build mode')
     _require(manifest['product'] == 'AIOMQL_Engine'
              and manifest['bundle_format'] == 'pyinstaller-onedir', 'product and bundle format')
     _require(manifest['release_kind'] in ('official', 'development'), 'release kind')
@@ -227,7 +234,35 @@ def _validate_records(records, mode):
     _require(paths == sorted(paths), 'artifact order')
 
 
-def create_manifest(*, bundle, source, toolchain, built_at, official=True, mode=BuildMode.OFFLINE):
+def _validate_project_sources(manifest, mode):
+    records = manifest['project_sources']
+    _require(type(records) is list and bool(records), 'project source records')
+    sources = {}
+    for item in records:
+        _require(type(item) is dict and set(item) == {'path', 'git_blob', 'sha256'}, 'project source record')
+        path = item['path']
+        _require(isinstance(path, str) and (path == ENTRY or re.fullmatch(
+            r'src/(?:aiomql_engine|aiomql/ledger)/(?:[A-Za-z_][A-Za-z_0-9]*/)*[A-Za-z_][A-Za-z_0-9]*\.py', path)),
+            'project source path')
+        _require(path not in sources and isinstance(item['git_blob'], str)
+                 and _COMMIT.fullmatch(item['git_blob']) and isinstance(item['sha256'], str)
+                 and _SHA.fullmatch(item['sha256']), 'project source digest')
+        sources[path] = item['sha256']
+    _require(list(sources) == sorted(sources) and len({path.casefold() for path in sources}) == len(sources)
+             and {ENTRY, ENGINE + '__init__.py'} <= sources.keys(), 'project source set')
+    ledger = {'_internal/' + path.removeprefix('src/'): digest
+              for path, digest in sources.items() if path.startswith(LEDGER)}
+    if mode is BuildMode.INTEGRATED:
+        _require(_LEDGER_INIT in ledger, 'project ledger source set')
+    else:
+        _require(not ledger, 'offline project source set')
+    packaged = {record['path']: record['sha256'] for record in manifest['artifacts']
+                if record['path'].startswith('_internal/aiomql/ledger/')}
+    _require(packaged == ledger, 'packaged ledger differs from staged Git blobs')
+
+
+def create_manifest(*, bundle, source, toolchain, built_at, official=True,
+                    mode=BuildMode.OFFLINE, project_sources=None):
     """Create deterministic metadata for explicit build inputs and timestamp."""
     _require(type(official) is bool, 'official flag')
     _require(isinstance(built_at, datetime) and built_at.tzinfo is not None
@@ -238,16 +273,22 @@ def create_manifest(*, bundle, source, toolchain, built_at, official=True, mode=
                 'built_at_utc': built_at.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z'),
                 'bundle_format': 'pyinstaller-onedir', 'artifacts': []}
     mode = BuildMode(mode)
-    if mode is BuildMode.INTEGRATED:
+    if project_sources is not None:
+        manifest.update(schema_version=3, build_mode=mode.value, project_sources=project_sources)
+    elif mode is BuildMode.INTEGRATED:
         manifest.update(schema_version=2, build_mode=mode.value)
     _validate_header(manifest)
     manifest['artifacts'] = inventory_bundle(bundle, mode=mode)
+    if project_sources is not None:
+        _validate_project_sources(manifest, mode)
     return manifest
 
 
 def canonical_json(manifest):
     mode = _validate_header(manifest)
     _validate_records(manifest['artifacts'], mode)
+    if manifest['schema_version'] == 3:
+        _validate_project_sources(manifest, mode)
     return json.dumps(manifest, sort_keys=True, ensure_ascii=True, indent=2, allow_nan=False) + '\n'
 
 

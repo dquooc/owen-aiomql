@@ -1,12 +1,14 @@
 """Build a Windows distribution and verify its source and complete inventory."""
 
 import argparse
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
 import build_engine
 from build_engine import BuildMode, INTEGRATED_DEPENDENCIES, distribution_dir
+from release_source import stage_release_source
 from release_provenance import (ProvenanceError, collect_toolchain, create_manifest,
                                 git_source, write_manifest)
 
@@ -29,21 +31,29 @@ def build_release(root=ROOT, *, official=True, mode=BuildMode.OFFLINE):
     if integrated and any(toolchain['dependencies'][name] != version
                           for name, version in INTEGRATED_DEPENDENCIES.items()):
         raise ProvenanceError('Release provenance rejected: integrated dependency pins')
-    status = build_engine.main(mode) if integrated else build_engine.main()
-    if status != 0:
-        return status
-    after_build = git_source(root)
-    if after_build != source:
-        raise ProvenanceError('Release provenance rejected: source changed during build')
-    dist = distribution_dir(root, mode)
-    bundle = dist / 'AIOMQL_Engine'
-    manifest = create_manifest(bundle=bundle, source=source, toolchain=toolchain,
-                               built_at=datetime.now(timezone.utc), official=official, mode=mode)
-    # Recheck after inventory as well. Build from an exclusive checkout: a
-    # before/after check cannot detect a concurrent edit that was later reverted.
-    if git_source(root) != source:
-        raise ProvenanceError('Release provenance rejected: source changed during inventory')
-    write_manifest(dist / 'AIOMQL_Engine.release.json', bundle, manifest)
+    staging = stage_release_source(root, source['commit'], integrated=integrated) if official else nullcontext()
+    with staging as staged:
+        if staged is not None:
+            status = build_engine.main(mode, staged=staged)
+        else:
+            status = build_engine.main(mode) if integrated else build_engine.main()
+        if status != 0:
+            return status
+        if staged is not None:
+            staged.verify()
+        if git_source(root) != source:
+            raise ProvenanceError('Release provenance rejected: source changed during build')
+        dist = distribution_dir(root, mode)
+        bundle = dist / 'AIOMQL_Engine'
+        manifest = create_manifest(bundle=bundle, source=source, toolchain=toolchain,
+                                   built_at=datetime.now(timezone.utc), official=official, mode=mode,
+                                   project_sources=None if staged is None else list(staged.records))
+        # Recheck source and staged input after inventory before writing the manifest.
+        if git_source(root) != source:
+            raise ProvenanceError('Release provenance rejected: source changed during inventory')
+        if staged is not None:
+            staged.verify()
+        write_manifest(dist / 'AIOMQL_Engine.release.json', bundle, manifest)
     return 0
 
 
