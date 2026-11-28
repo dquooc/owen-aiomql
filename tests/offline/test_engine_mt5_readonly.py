@@ -92,6 +92,39 @@ class EngineMT5ReadOnlyTests(unittest.TestCase):
         return asyncio.run(session.history_deals_get(
             date_from=kwargs.get('start', self.start), date_to=kwargs.get('end', self.end)))
 
+    def test_frozen_session_requires_running_terminal_before_sdk_import(self):
+        with patch('aiomql_engine.mt5_readonly.sys.frozen', True, create=True), \
+                patch('aiomql_engine.mt5_readonly._terminal_path', side_effect=OSError('absent')) as resolve:
+            with self.assertRaises(self.Error):
+                self.session().open()
+            resolve.assert_not_called()
+            self.config = replace(self.config, mt5_terminal_pid=1234)
+            with self.assertRaises(self.Error):
+                self.session().open()
+            resolve.assert_called_once_with(1234)
+        self.assertEqual((self.loads, self.sdk.events), (0, []))
+
+    def test_explicit_terminal_is_rechecked_bound_and_verified_without_credentials(self):
+        terminal = Path(__file__).resolve().with_name('terminal64.exe')
+        self.config = replace(self.config, mt5_terminal_pid=1234)
+        self.sdk.terminal.path = str(terminal.parent)
+        with patch('aiomql_engine.mt5_readonly._terminal_path', return_value=terminal) as resolve, \
+                patch.object(self.sdk, 'initialize', return_value=True) as initialize:
+            session = self.session()
+            session.open()
+            self.assertEqual(self.history(session), ())
+            session.shutdown()
+            initialize.assert_called_once_with(str(terminal), timeout=10000)
+            self.assertEqual(resolve.call_count, 2)
+        self.assertEqual(self.sdk.events.count('shutdown'), 1)
+
+        self.sdk.terminal.path = str(terminal.parent.parent)
+        with patch('aiomql_engine.mt5_readonly._terminal_path', return_value=terminal), \
+                patch.object(self.sdk, 'initialize', return_value=True):
+            with self.assertRaises(self.Error):
+                self.session().open()
+        self.assertEqual(self.sdk.events.count('shutdown'), 2)
+
     def test_session_construction_is_lazy_and_open_shutdown_are_once(self):
         session = self.session()
         self.assertEqual((self.loads, self.sdk.events), (0, []))

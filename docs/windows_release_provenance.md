@@ -135,3 +135,39 @@ activation is introduced here.
 
 References: [PyInstaller 6.16 onedir and exclusion options](https://pyinstaller.org/en/v6.16.0/usage.html),
 [Python distribution metadata](https://docs.python.org/3/library/importlib.metadata.html).
+
+
+## A19.3 integrated read-only bundle
+
+On Windows x64 with the approved CPython and pinned dependencies, use
+`tools/windows/requirements-integrated-build.txt` and build from clean Git source:
+
+```powershell
+python -B tools/windows/release_engine.py --mode integrated-read-only
+python -B tools/windows/release_provenance.py --bundle dist/integrated-read-only/AIOMQL_Engine --manifest dist/integrated-read-only/AIOMQL_Engine.release.json
+```
+
+The existing `--mode offline-only` remains the default and keeps its output
+paths and version 1 manifest. The integrated output uses manifest version 2
+with an explicit build mode, the pinned MetaTrader5 and NumPy versions, and
+hashes for the complete bundle. The builder collects the native SDK, its NumPy
+dependency, SQLite support, and the isolated ledger source modules. The ledger
+loader retains its private package namespace. Keep the `_internal` directory
+with the executable and keep the sidecar beside the whole bundle.
+
+Use `AIOMQL_ENGINE_MODE=read_only` and `AIOMQL_ENGINE_MT5_ENABLED=true` with the
+expected login, expected server, and `AIOMQL_ENGINE_MT5_TERMINAL_PID` of the
+already running terminal in the same Windows session. The adapter resolves that
+process to a terminal executable before loading the SDK and verifies the
+connected terminal installation and expected account. The SDK accepts the
+executable path; the process should remain running throughout initialization.
+
+For one-shot recovery, also set `AIOMQL_ENGINE_RECOVERY_ENABLED=true`, the
+dedicated registered SQLite ledger path and broker namespace, and a timezone-aware
+bootstrap start. Supply `AIOMQL_ENGINE_RECOVERY_END` for a historical UTC window;
+omit it to recover through the current UTC time. The history limit defaults to
+seven days. Read-only and dry-run settings remain enforced. Debug logging shows
+the account guards, exact UTC fetch bounds, and SDK shutdown without printing
+identities or credentials. Recovery logging reports assurance, reconciliation,
+and checkpoint advancement. Keep ledgers and operator configuration outside
+the distribution.

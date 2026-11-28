@@ -35,7 +35,9 @@ class OneShotRecovery:
         self.status = RecoveryStatus.REQUESTED
         self.config = config
         self.ledger = load_ledger()
-        self.clock = self.ledger.utc_now if clock is None else clock
+        if clock is None:
+            clock = self.ledger.utc_now if config.recovery_end is None else lambda: config.recovery_end
+        self.clock = clock
         self.repository = None
         try:
             factory = self.ledger.SQLiteDealRepository if repository_factory is None else repository_factory

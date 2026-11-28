@@ -70,13 +70,33 @@ def run_engine(config: EngineConfig | None = None, *, session_factory: SessionFa
                                   repository_factory=repository_factory, recovery_clock=recovery_clock)
     try:
         status = runtime.run()
-        if isinstance(runtime, EngineRuntime) and runtime.recovery_status is not RecoveryStatus.NOT_REQUESTED:
-            getLogger('aiomql_engine.recovery').info('recovery status=%s', runtime.recovery_status.value)
+        if isinstance(runtime, EngineRuntime):
+            if runtime.recovery_status is not RecoveryStatus.NOT_REQUESTED:
+                _log_recovery_result(runtime)
+            if runtime.read_only_session is None:
+                getLogger('aiomql_engine.entrypoint').debug(
+                    'MT5 SDK present during offline execution=%s', 'MetaTrader5' in sys.modules)
     except BaseException as error:
         _shutdown_after_failure(runtime, error)
         raise
     runtime.shutdown()
     return status
+
+
+def _log_recovery_result(runtime: EngineRuntime) -> None:
+    logger = getLogger('aiomql_engine.recovery')
+    logger.info('recovery status=%s', runtime.recovery_status.value)
+    result = runtime.recovery_result
+    if result is None:
+        return
+    reconciliation = result.reconciliation_result
+    report = result.ingestion_report
+    logger.info(
+        'recovery evidence assurance=%s reconciliation=%s reason=%s checkpoint_advanced=%s '
+        'retrieved=%d inserted=%d duplicates=%d conflicts=%d',
+        runtime.recovery_assurance, reconciliation.status if reconciliation else None,
+        reconciliation.reason if reconciliation else None, result.checkpoint_before != result.checkpoint_after,
+        report.retrieved, report.inserted, report.duplicates, report.conflicts)
 
 
 def _shutdown_after_failure(runtime: EngineRuntime, error: BaseException) -> None:

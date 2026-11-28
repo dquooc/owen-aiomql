@@ -413,6 +413,17 @@ class EngineRecoveryTests(unittest.TestCase):
         self.assertNotIn(str(self.path), stream.getvalue())
         self.assertNotIn('demo-server', stream.getvalue())
 
+    def test_explicit_recovery_end_drives_historical_window_without_clock_injection(self):
+        from aiomql_engine.config import load_config
+
+        end = load_config({'AIOMQL_ENGINE_RECOVERY_END': self.end.isoformat()}).recovery_end
+        runtime = self.compose(replace(self.config, recovery_end=end), recovery_clock=None)
+        self.addCleanup(runtime.shutdown)
+        self.assertEqual(runtime.run(), 0)
+        self.assertEqual(self.fetches(), [('history', self.start, self.end)])
+        self.assertEqual(runtime.recovery_status, 'PENDING_RECONCILIATION')
+        self.assertIsNone(runtime.recovery_result.checkpoint_after)
+
     def test_default_repository_factory_and_clock_work_without_temporary_product_path(self):
         from aiomql_engine import compose_runtime
         from aiomql_engine.mt5_readonly import MT5ReadOnlySession

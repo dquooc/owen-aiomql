@@ -56,6 +56,40 @@ class ReleaseProvenanceTests(unittest.TestCase):
         self.assertEqual(first['built_at_utc'], '2026-11-08T09:00:00Z')
         self.assertNotIn(str(self.folder), self.api.canonical_json(first))
 
+    def test_integrated_manifest_requires_native_core_ledger_and_pinned_dependencies(self):
+        mode = self.api.BuildMode.INTEGRATED
+        toolchain = deepcopy(self.toolchain)
+        toolchain['dependencies'].update(self.api.INTEGRATED_DEPENDENCIES)
+        build = lambda: self.manifest(toolchain=deepcopy(toolchain), mode=mode)
+
+        with self.assertRaises(self.api.ProvenanceError):
+            build()
+        sdk = self.bundle / '_internal/MetaTrader5/_core.cp313-win_amd64.pyd'
+        sdk.parent.mkdir()
+        sdk.write_bytes(b'native fixture')
+        with self.assertRaises(self.api.ProvenanceError):
+            build()
+        ledger = self.bundle / '_internal/aiomql/ledger/__init__.py'
+        ledger.parent.mkdir(parents=True)
+        ledger.write_text('# ledger fixture')
+        manifest = build()
+        self.assertEqual((manifest['schema_version'], manifest['build_mode']), (2, mode.value))
+        self.assertEqual(self.api.canonical_json(manifest), self.api.canonical_json(build()))
+        self.api.verify_manifest(self.bundle, manifest)
+        with self.assertRaises(self.api.ProvenanceError):
+            self.manifest()
+        unexpected = sdk.with_name('extra.pyd')
+        unexpected.write_bytes(b'unexpected file')
+        with self.assertRaises(self.api.ProvenanceError):
+            self.api.verify_manifest(self.bundle, manifest)
+        unexpected.unlink()
+        toolchain['dependencies']['numpy'] = '0.0'
+        with self.assertRaises(self.api.ProvenanceError):
+            build()
+        sdk.write_bytes(b'changed native fixture')
+        with self.assertRaises(self.api.ProvenanceError):
+            self.api.verify_manifest(self.bundle, manifest)
+
     def test_environment_secret_values_never_enter_metadata(self):
         import os
         with patch.dict(os.environ, {'AWS_SECRET_ACCESS_KEY': 'sentinel-not-a-real-secret'}):

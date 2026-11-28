@@ -1,4 +1,4 @@
-"""SDK-free release inventory and verification for the offline onedir bundle.
+"""SDK-free release inventory and verification for the Windows onedir bundles.
 
 Every distributable file is hashed. Unsafe entries reject the entire bundle;
 they are never silently omitted from a manifest of an unsafe distribution.
@@ -19,12 +19,17 @@ import subprocess
 import tempfile
 import unicodedata
 
+from build_engine import BuildMode, INTEGRATED_DEPENDENCIES
+
 BUILD_DEPENDENCIES = ('altgraph', 'packaging', 'pefile', 'pyinstaller-hooks-contrib',
                       'pywin32-ctypes', 'setuptools')
 _FIELDS = {'schema_version', 'product', 'release_kind', 'source', 'toolchain',
            'built_at_utc', 'bundle_format', 'artifacts'}
 _VERSION = re.compile(r'[0-9][A-Za-z0-9.!+_-]{0,79}\Z')
 _SHA = re.compile(r'[0-9a-f]{64}\Z')
+_MT5_DIRECTORY = '_internal/MetaTrader5'
+_MT5_BINARY = re.compile(r'_internal/MetaTrader5/_core\.cp3[0-9]+-win_amd64\.pyd\Z')
+_LEDGER_INIT = '_internal/aiomql/ledger/__init__.py'
 _COMMIT = re.compile(r'[0-9a-f]{40}\Z')
 _PRIVATE_KEY_HEADER = re.compile(br'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----')
 _FORBIDDEN_PARTS = {'.git', '.aws', '.ssh', '.gnupg', '.codex', '.agents', '.venv', '__pycache__',
@@ -43,7 +48,7 @@ def _require(condition, stage):
         raise ProvenanceError('Release provenance rejected: ' + stage)
 
 
-def validate_artifact_path(value):
+def validate_artifact_path(value, *, mode=BuildMode.OFFLINE):
     """Require a portable, normalized relative POSIX path without unsafe names."""
     _require(isinstance(value, str) and bool(value), 'artifact path')
     _require(not any(ord(c) < 32 or ord(c) == 127 for c in value)
@@ -52,14 +57,22 @@ def validate_artifact_path(value):
     _require(not path.is_absolute() and path.as_posix() == value
              and all(part not in ('', '.', '..') for part in value.split('/')),
              'relative artifact path')
+    if 'metatrader5' in value.casefold():
+        _require(mode is BuildMode.INTEGRATED and
+                 (value == _MT5_DIRECTORY or _MT5_BINARY.fullmatch(value)), 'unexpected native SDK path')
+    if any(part.casefold() == 'aiomql' for part in path.parts):
+        ledger = re.fullmatch(r'_internal/aiomql/ledger/[A-Za-z_][A-Za-z_0-9]*\.py', value)
+        _require(mode is BuildMode.INTEGRATED and
+                 (value in {'_internal/aiomql', '_internal/aiomql/ledger'} or ledger),
+                 'unexpected aiomql package path')
     for part in path.parts:
         folded = part.casefold()
         _require(part == unicodedata.normalize('NFC', part) and part == part.rstrip(' .'),
                  'portable artifact name')
         _require(folded.split('.')[0] not in _RESERVED, 'reserved artifact name')
         _require(folded not in _FORBIDDEN_PARTS and not folded.startswith('.env')
-                 and not any(word in folded for word in ('credential', 'password', 'secret', 'token'))
-                 and 'metatrader5' not in folded, 'forbidden bundle content')
+                 and not any(word in folded for word in ('credential', 'password', 'secret', 'token')),
+                 'forbidden bundle content')
         _require(not re.search(r'\.(?:sqlite3?|db)(?:-(?:wal|shm|journal))?$|'
                                r'\.(?:pem|key|p12|pfx|tmp|temp|log|pyc|pyo|bak|swp)$', folded),
                  'forbidden bundle content')
@@ -90,7 +103,7 @@ def _regular_file_record(path, relative):
     return {'path': relative, 'size_bytes': size, 'sha256': digest.hexdigest()}
 
 
-def inventory_bundle(bundle):
+def inventory_bundle(bundle, *, mode=BuildMode.OFFLINE):
     """Inventory the complete directory, rejecting links and Windows collisions."""
     root = Path(bundle)
     try:
@@ -100,7 +113,7 @@ def inventory_bundle(bundle):
 
         def walk(folder):
             for entry in sorted(folder.iterdir(), key=lambda p: p.name):
-                relative = validate_artifact_path(entry.relative_to(root).as_posix())
+                relative = validate_artifact_path(entry.relative_to(root).as_posix(), mode=mode)
                 key = relative.casefold()
                 _require(key not in names, 'case-insensitive artifact collision')
                 names.add(key)
@@ -115,6 +128,11 @@ def inventory_bundle(bundle):
                  'missing or empty engine executable')
         _require(any(r['path'].startswith('_internal/') and r['size_bytes'] > 0 for r in records),
                  'missing or empty internal runtime payload')
+        if mode is BuildMode.INTEGRATED:
+            _require(sum(bool(_MT5_BINARY.fullmatch(r['path'])) and r['size_bytes'] > 0 for r in records) == 1,
+                     'missing or ambiguous MetaTrader5 native core')
+            _require(any(r['path'] == _LEDGER_INIT and r['size_bytes'] > 0 for r in records),
+                     'missing isolated ledger package')
         return sorted(records, key=lambda record: record['path'])
     except OSError:
         raise ProvenanceError('Release provenance rejected: artifact access') from None
@@ -136,7 +154,7 @@ def git_source(root):
     return {'commit': commit, 'dirty': dirty}
 
 
-def collect_toolchain():
+def collect_toolchain(mode=BuildMode.OFFLINE):
     """Read allowlisted installed distribution versions without importing SDKs."""
     def version(name, required=False):
         try:
@@ -144,14 +162,20 @@ def collect_toolchain():
         except metadata.PackageNotFoundError:
             _require(not required, 'PyInstaller metadata unavailable')
             return None
+    dependencies = {name: version(name) for name in BUILD_DEPENDENCIES}
+    if mode is BuildMode.INTEGRATED:
+        dependencies.update({name: version(name, True) for name in INTEGRATED_DEPENDENCIES})
     return {'python': platform.python_version(), 'pyinstaller': version('PyInstaller', True),
-            'dependencies': {name: version(name) for name in BUILD_DEPENDENCIES}}
+            'dependencies': dependencies}
 
 
 def _validate_header(manifest):
-    _require(type(manifest) is dict and set(manifest) == _FIELDS, 'metadata fields')
-    _require(type(manifest['schema_version']) is int and manifest['schema_version'] == 1,
-             'metadata schema version')
+    _require(type(manifest) is dict, 'metadata fields')
+    version = manifest.get('schema_version')
+    _require(type(version) is int and version in (1, 2), 'metadata schema version')
+    mode = BuildMode.OFFLINE if version == 1 else BuildMode.INTEGRATED
+    _require(set(manifest) == (_FIELDS if version == 1 else _FIELDS | {'build_mode'}), 'metadata fields')
+    _require(version == 1 or manifest['build_mode'] == mode.value, 'build mode')
     _require(manifest['product'] == 'AIOMQL_Engine'
              and manifest['bundle_format'] == 'pyinstaller-onedir', 'product and bundle format')
     _require(manifest['release_kind'] in ('official', 'development'), 'release kind')
@@ -164,8 +188,14 @@ def _validate_header(manifest):
     _require(type(toolchain) is dict and set(toolchain) == {'python', 'pyinstaller', 'dependencies'},
              'toolchain fields')
     dependencies = toolchain['dependencies']
-    _require(type(dependencies) is dict and set(dependencies) == set(BUILD_DEPENDENCIES),
+    expected_dependencies = set(BUILD_DEPENDENCIES)
+    if mode is BuildMode.INTEGRATED:
+        expected_dependencies.update(INTEGRATED_DEPENDENCIES)
+    _require(type(dependencies) is dict and set(dependencies) == expected_dependencies,
              'dependency allowlist')
+    if mode is BuildMode.INTEGRATED:
+        _require(all(dependencies[name] == version for name, version in INTEGRATED_DEPENDENCIES.items()),
+                 'integrated dependency pins')
     for value in (toolchain['python'], toolchain['pyinstaller']):
         _require(isinstance(value, str) and _VERSION.fullmatch(value) is not None, 'tool version')
     for value in dependencies.values():
@@ -179,14 +209,15 @@ def _validate_header(manifest):
                  'UTC build timestamp')
     except ValueError:
         raise ProvenanceError('Release provenance rejected: UTC build timestamp') from None
+    return mode
 
 
-def _validate_records(records):
+def _validate_records(records, mode):
     _require(type(records) is list and bool(records), 'artifact inventory')
     seen, paths = set(), []
     for record in records:
         _require(type(record) is dict and set(record) == {'path', 'size_bytes', 'sha256'}, 'artifact fields')
-        path = validate_artifact_path(record['path'])
+        path = validate_artifact_path(record['path'], mode=mode)
         _require(path.casefold() not in seen, 'duplicate artifact')
         seen.add(path.casefold())
         paths.append(path)
@@ -196,7 +227,7 @@ def _validate_records(records):
     _require(paths == sorted(paths), 'artifact order')
 
 
-def create_manifest(*, bundle, source, toolchain, built_at, official=True):
+def create_manifest(*, bundle, source, toolchain, built_at, official=True, mode=BuildMode.OFFLINE):
     """Create deterministic metadata for explicit build inputs and timestamp."""
     _require(type(official) is bool, 'official flag')
     _require(isinstance(built_at, datetime) and built_at.tzinfo is not None
@@ -206,21 +237,25 @@ def create_manifest(*, bundle, source, toolchain, built_at, official=True):
                 'source': source, 'toolchain': toolchain,
                 'built_at_utc': built_at.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z'),
                 'bundle_format': 'pyinstaller-onedir', 'artifacts': []}
+    mode = BuildMode(mode)
+    if mode is BuildMode.INTEGRATED:
+        manifest.update(schema_version=2, build_mode=mode.value)
     _validate_header(manifest)
-    manifest['artifacts'] = inventory_bundle(bundle)
+    manifest['artifacts'] = inventory_bundle(bundle, mode=mode)
     return manifest
 
 
 def canonical_json(manifest):
-    _validate_header(manifest)
-    _validate_records(manifest['artifacts'])
+    mode = _validate_header(manifest)
+    _validate_records(manifest['artifacts'], mode)
     return json.dumps(manifest, sort_keys=True, ensure_ascii=True, indent=2, allow_nan=False) + '\n'
 
 
 def verify_manifest(bundle, manifest):
     """Reject missing, extra, modified or unsafe files, and unknown metadata."""
     canonical_json(manifest)
-    _require(manifest['artifacts'] == inventory_bundle(bundle), 'bundle inventory mismatch')
+    mode = _validate_header(manifest)
+    _require(manifest['artifacts'] == inventory_bundle(bundle, mode=mode), 'bundle inventory mismatch')
 
 
 def write_manifest(output, bundle, manifest):
@@ -244,7 +279,7 @@ def write_manifest(output, bundle, manifest):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Verify an offline onedir release manifest.')
+    parser = argparse.ArgumentParser(description='Verify a Windows onedir release manifest.')
     parser.add_argument('--bundle', type=Path, required=True)
     parser.add_argument('--manifest', type=Path, required=True)
     args = parser.parse_args(argv)

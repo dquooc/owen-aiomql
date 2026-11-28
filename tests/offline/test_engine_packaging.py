@@ -35,6 +35,19 @@ class EnginePackagingTests(unittest.TestCase):
         self.assertIn('--onedir', command)
         self.assertIn('--console', command)
 
+    def test_integrated_build_collects_only_ledger_sources_and_explicit_runtime_dependencies(self):
+        build = self.builder()
+        command = build.build_command(build.BuildMode.INTEGRATED)
+        values = lambda flag: [command[i + 1] for i, value in enumerate(command) if value == flag]
+        self.assertEqual(values('--exclude-module'), ['aiomql'])
+        self.assertEqual(set(values('--hidden-import')), {'MetaTrader5', 'numpy', 'sqlite3', 'decimal', 'uuid'})
+        sources = sorted((ROOT / 'src/aiomql/ledger').glob('*.py'))
+        self.assertTrue(sources)
+        self.assertEqual(values('--add-data'), [f'{file}:aiomql/ledger' for file in sources])
+        self.assertEqual(values('--distpath'), [str(ROOT / 'dist/integrated-read-only')])
+        self.assertNotIn('--collect-all', command)
+        self.assertIn('--onedir', command)
+
     def test_unsupported_os_rejects_without_process_or_file_work(self):
         build = self.builder()
         with patch.object(build.sys, 'platform', 'linux'), patch.object(build.subprocess, 'run') as run, \
