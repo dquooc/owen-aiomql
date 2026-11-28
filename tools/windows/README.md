@@ -1,9 +1,9 @@
 # Windows engine packaging and local release record
 
-A12 prepared packaging; the later A13 Windows build produced the local artifact
-recorded below. A10 is now **ACCEPTED for explicit bounded live read-only tests**.
-The packaged engine remains an offline bootstrap; the source-level A10 smoke
-does not add a live SDK/session or automatic recovery to this binary.
+The current Windows profiles are A19.2 offline-only and A19.3 integrated
+read-only. See the [accepted Phase 2 release record](../../docs/windows_release_provenance.md#accepted-phase-2-release-record).
+The following A12/A13 and A10 records document the historical bootstrap and
+source-level validation.
 
 ## Local release record (2026-11-03)
 
@@ -119,7 +119,7 @@ The runner performs one source-history fetch, checks demo identity at native
 read boundaries, traps `order_send`, and checks pending reconciliation and the
 unchanged durable checkpoint. It verifies runtime health before startup, during
 pending reconciliation, and after shutdown. Its JSON report excludes account
-identifiers and database paths. A17 and A18 native verification remain pending
-until this runner passes against an actual Windows demo terminal. Packaged
-release acceptance is tracked separately in the
-[Phase 2 checklist](../../docs/engine.md#phase-2-windows-acceptance-checklist).
+identifiers and database paths. This runner passed for A17 and A18 against an
+actual Windows demo terminal. The
+[Phase 2 release record](../../docs/windows_release_provenance.md#accepted-phase-2-release-record)
+includes the separate smoke evidence from the integrated executable.

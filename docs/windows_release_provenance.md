@@ -1,33 +1,33 @@
-# A19.1 offline packaging and release provenance
+# Windows release provenance
 
-This foundation adds release metadata for the existing offline bootstrap bundle.
-It does not add MT5 to that bundle or accept A17/A18. A19.2 Windows build and
-native acceptance remain pending. No executable was rebuilt for A19.1.
+The Phase 2 release has two accepted Windows profiles. A19.2 delivers the
+offline-only bootstrap. A19.3 includes the MT5 SDK for explicitly enabled
+read-only recovery. A19.1 introduced the manifest and full bundle verifier
+used by both builds. See the [accepted release record](#accepted-phase-2-release-record)
+for source commits, artifact hashes and validation results.
 
 ## Official and development builds
 
-The existing `tools/windows/build_engine.py` command remains unchanged. It is
-the accepted console/onedir bootstrap build and explicitly excludes MetaTrader5.
-Using that command alone does not produce an official release manifest.
-
-For a future official release, use an approved Windows Python 3.13+ interpreter,
-install the separate pinned `tools/windows/requirements-build.txt` dependencies,
-then run:
+The default `tools/windows/build_engine.py` command produces the offline
+console/onedir bundle and excludes MetaTrader5. Use the release entrypoint to
+produce the official manifest. On an approved Windows Python 3.13+ interpreter
+with the pinned `tools/windows/requirements-build.txt` dependencies, the
+offline-only release command is:
 
 ```powershell
-python -B tools/windows/release_engine.py
+python -B tools/windows/release_engine.py --mode offline-only
 ```
 
-This command actually builds and replaces generated PyInstaller output. It must
-not be run as part of the A19.1 offline task. It rejects dirty source (including
-untracked, nonignored files) before invoking the existing builder. It requires
+This command builds and replaces generated PyInstaller output. It rejects
+tracked changes and untracked, nonignored files before invoking the builder.
+It requires
 PyInstaller 6.16.0 and rechecks commit and worktree state after a successful build
 and after artifact inventory. Failed builds do not produce a new manifest.
 Use an exclusive, clean checkout with no concurrent source or bundle changes.
 Before/after checks cannot establish that an edit was not made and reverted
 between observations. Ignored configuration files are not build inputs.
 
-For deliberately dirty development builds, the future command is:
+For a development build that allows a dirty checkout, use:
 
 ```powershell
 python -B tools/windows/release_engine.py --development
@@ -45,7 +45,7 @@ Output is an external sidecar at `dist/AIOMQL_Engine.release.json`:
 
 | Field | Meaning |
 | --- | --- |
-| schema_version | Integer 1; unknown schema versions are rejected |
+| schema_version | Integer 1 for the offline-only profile |
 | product | AIOMQL_Engine |
 | release_kind | official or development |
 | source.commit | Full 40-character Git HEAD SHA |
@@ -83,8 +83,10 @@ Changes detected while reading a file reject inventory generation.
 
 The inventory requires a nonempty EXE and at least one nonempty file under
 `_internal/`. Environment files, common credential and private-key names,
-database files and journals, temporary files, caches, development metadata
-directories, and named MetaTrader5 payloads cause rejection. The verifier also
+database files and journals, temporary files, caches and development metadata
+directories cause rejection. The integrated profile allows exactly one named
+MetaTrader5 native core and requires the isolated ledger package. The offline
+profile rejects MetaTrader5 payloads. The verifier also
 checks the first 4 KiB of each file for a SQLite signature or a recognized
 text private-key header. These checks cannot establish that arbitrary content,
 packed archives, or renamed SDK binaries are free of secrets or prohibited
@@ -123,15 +125,9 @@ schema stability, contamination rejection, source gates, verifier tamper
 detection, and import isolation. No real build, native MT5 connection, database
 integration or broker call is needed.
 
-On 2026-11-28, the focused provenance and bootstrap packaging suites ran under
-Windows Python 3.13.18. Of 31 tests, 30 passed and the filesystem symlink test
-was skipped because the host did not permit symlink creation. A19.2 native
-packaging acceptance remains pending.
-
-The distributable remains an offline bootstrap with no live trading capability.
-Recovery and future read-only runtime integration require separately accepted
-A17/A18 work and Windows validation. No scheduler, broker mutations, or trading
-activation is introduced here.
+The A19.2 and A19.3 accepted build and test evidence appears below. These
+profiles cover offline startup and explicitly opted-in, bounded MT5 read-only
+operation. Live trading readiness remains unassessed.
 
 References: [PyInstaller 6.16 onedir and exclusion options](https://pyinstaller.org/en/v6.16.0/usage.html),
 [Python distribution metadata](https://docs.python.org/3/library/importlib.metadata.html).
@@ -159,8 +155,9 @@ Use `AIOMQL_ENGINE_MODE=read_only` and `AIOMQL_ENGINE_MT5_ENABLED=true` with the
 expected login, expected server, and `AIOMQL_ENGINE_MT5_TERMINAL_PID` of the
 already running terminal in the same Windows session. The adapter resolves that
 process to a terminal executable before loading the SDK and verifies the
-connected terminal installation and expected account. The SDK accepts the
-executable path; the process should remain running throughout initialization.
+connected terminal installation and expected account. The SDK attaches by
+executable path after the PID check. Keep the selected process running throughout
+initialization.
 
 For one-shot recovery, also set `AIOMQL_ENGINE_RECOVERY_ENABLED=true`, the
 dedicated registered SQLite ledger path and broker namespace, and a timezone-aware
@@ -171,3 +168,42 @@ the account guards, exact UTC fetch bounds, and SDK shutdown without printing
 identities or credentials. Recovery logging reports assurance, reconciliation,
 and checkpoint advancement. Keep ledgers and operator configuration outside
 the distribution.
+
+
+## Accepted Phase 2 release record
+
+| Accepted artifact | A19.2 offline-only | A19.3 integrated read-only |
+| --- | --- | --- |
+| Source commit | `f4c90ba14230c6a208898ac7f8967b77a68f1a30` | `9cdbe55bacaa513b2f2efbaae075276acbb5bdaf` |
+| Build timestamp (UTC) | `2026-11-27T20:16:13.374295Z` | `2026-11-28T05:58:52.240206Z` |
+| EXE SHA-256 | `46b52b9af0160ad0e3e7618ca34a3a6ce8403a8adc24633d6946a8074b2c4f92` | `9be612b4488bc42037c782f621c374163c0af95e863b2fcfa04d024e836f0bc8` |
+| Manifest SHA-256 | `7cb7897255cd79c980d2a744a073c89e9b176ab552ab19dba4a24a0579849668` | `195aba78fae6df3928ff4a2a4a5c805d8756eb183e45ee8e54baff29feb42412` |
+| Files in manifest | 61 | 129 |
+| Windows toolchain | Python 3.13.18, PyInstaller 6.16.0 | Python 3.13.18, PyInstaller 6.16.0, MetaTrader5 5.0.5640, NumPy 2.4.2 |
+
+Both manifests record clean source, dependency versions and every file's
+SHA-256. A20 reverified both existing originals and the integrated distribution
+copy without rebuilding. The documentation commit records this evidence. The
+manifests retain the source commits used to build the binaries.
+
+The A17 and A18 source-level Windows checks each passed across two attempts
+against MetaQuotes-Demo. They verified bounded one-shot recovery and replay,
+lifecycle health, exclusive ownership within the process and deterministic
+shutdown. Both accepted artifact profiles started offline successfully. The
+copied A19.3 executable also passed native recovery and replay against the
+operator-opened demo terminal. Each run verified the account guards, made one
+seven-day UTC fetch, and shut down once. The initial run inserted one deal.
+Replay found one duplicate. The reopened ledger held one deal without
+conflicts or checkpoint advancement. Assurance remained
+`CALL_COMPLETED_UNVERIFIED`, reconciliation was
+`INDETERMINATE / EVIDENCE_INSUFFICIENT`, and recovery was
+`PENDING_RECONCILIATION`. Eight packaged negative cases made zero history
+queries. The native acceptance runs recorded zero broker mutations.
+
+A20 reran the focused release and read-only suite on Windows with 145 tests,
+144 passes and one skip. The full offline regression ran 800 tests with
+799 passes and one skip. Both suites had zero failures and errors. The same
+symlink test was skipped because Windows did not permit symlink creation.
+The A20 integration branch preserves the eight commits between remote
+`main` at `95d1b7f1ae1209e359770dcdfe99bf373d919801` and the accepted A19.3 source.
+Live trading readiness remains outside Phase 2 acceptance.

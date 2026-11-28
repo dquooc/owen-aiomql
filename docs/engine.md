@@ -370,12 +370,11 @@ composition/negative identity/cleanup and a non-demo rejection before history.
 `git diff --check` passed. Native testing did not execute the old A10 live suite
 or unrestricted pytest discovery.
 
-## A17 one-shot read-only recovery (offline implementation)
+## A17 one-shot read-only recovery
 
 A17 extends the accepted A16 session with one explicitly requested recovery into
-an existing durable SQLite ledger. This section supersedes the earlier stages'
-unsupported-recovery statements only for fully configured A17 requests. Windows
-native A17 acceptance has not been run; A16 acceptance is not A17 acceptance.
+an existing durable SQLite ledger. Windows source-level A17 acceptance passed on
+MetaQuotes-Demo. See the [accepted release record](windows_release_provenance.md#accepted-phase-2-release-record).
 
 Defaults remain offline, MT5 disabled and recovery disabled. `database_path` now
 defaults to `None`, so an omitted path cannot silently select a fallback ledger.
@@ -461,15 +460,16 @@ Focused fake-SDK tests are in `tests/offline/test_engine_recovery.py`, including
 real SQLite reopen/replay, exact bounds/horizon/fetch count, absence of checkpoint
 advancement, startup/storage/cancellation cleanup, source assurance, status logging
 and isolated imports. They never connect to native MT5. A separate opt-in
-Windows native runner is prepared in `tools/windows/accept_a17_readonly.py`
-with fake-SDK contract tests; it has not run against native MT5. No production
-database migration is part of this implementation.
+Windows native runner in `tools/windows/accept_a17_readonly.py` verifies the
+same read-only contract against a dedicated demo ledger. This release requires
+no production database migration.
 
 Phase 2 verification on 2026-11-28 used Windows Python 3.13.18. All 35 focused
 A17 tests and all 525 focused ledger tests passed. The provisional source is in
 `c4c7322`. Phase 2 tests also confirm that cleanup preserves the original
 startup or reconciliation failure and that earlier committed deals remain
-durable. Windows-native acceptance remains pending.
+durable. The later Windows runs confirmed one bounded fetch per attempt,
+durable duplicate replay and no checkpoint advancement.
 
 ## A18 explicit runtime lifecycle and health
 
@@ -505,8 +505,9 @@ result and survives shutdown in the snapshot.
 All 41 focused runtime and read-only session tests passed. An integration test
 also observed one guarded fetch, `INDETERMINATE` reconciliation, and an
 unchanged pre-existing checkpoint after reopening SQLite. The full offline
-suite ran 795 tests, with 794 passed and one skipped because Windows did not
-permit creating a symlink. The native A17/A18 runner remains pending.
+suite at that stage ran 795 tests, with 794 passes and one skip because Windows
+did not permit creating a symlink. The subsequent native A17/A18 runs passed
+lifecycle, health, account guards and deterministic shutdown.
 
 ## Phase 2 Windows acceptance checklist
 
@@ -519,9 +520,7 @@ permit creating a symlink. The native A17/A18 runner remains pending.
   history fetch, the expected account guards, an indeterminate result, an
   unchanged checkpoint, and a stopped and disconnected runtime. The sanitized
   report must record zero native writes and zero trapped mutation attempts.
-- After A17/A18 native verification, use a clean exclusive checkout and the
-  approved Windows toolchain for A19.2. Build and verify the full `onedir`
-  bootstrap artifact and its sidecar, then run the packaged default smoke.
-  The current bootstrap excludes MetaTrader5. A packaged MT5 read-only smoke
-  requires separately approved SDK and ledger packaging. See the
+- Verify the full `onedir` distribution and sidecar, then run the default offline
+  smoke. For the integrated profile, run the bounded replay from the executable
+  against the selected demo terminal. Consult the accepted evidence and
   [release provenance procedure](windows_release_provenance.md).
