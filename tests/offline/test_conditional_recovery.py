@@ -9,42 +9,17 @@ from unittest.mock import patch
 import unittest
 from uuid import UUID
 
-import test_deal_ingestion as fixtures
-from test_deal_ingestion import FakeSource
+from ledger_fixtures import ConditionalRecoveryFixture
 from test_deal_normalizer import ledger, raw_deal
-from test_ledger_recovery_manager import CountingClock
-
-
-class VerifiedIngestor(ledger.DealIngestor):
-    """Offline stronger-contract double; production assurance is unchanged."""
-
-    async def ingest_range_with_evidence(self, *args, **kwargs):
-        execution = await super().ingest_range_with_evidence(*args, **kwargs)
-        if execution.source_evidence is not None:
-            execution = replace(execution, source_evidence=replace(execution.source_evidence,
-                                assurance=ledger.SourceHistoryAssurance.VERIFIED_COMPLETE))
-        return execution
 
 
 class ConditionalRecoveryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        fixture = fixtures.DealIngestionTests()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+        fixture = ConditionalRecoveryFixture(self)
         self.repo, self.account = fixture.repo, fixture.account
-        self.start = fixture.start.replace(microsecond=123000)
-        self.end = self.start + timedelta(minutes=1, microseconds=456)
-        self.clock = CountingClock(self.end, [])
-        self.coordinator = ledger.AccountRecoveryCoordinator()
-
-    def manager(self, records=(), verified=True, account=None, **changes):
-        source = FakeSource(account or self.account, records)
-        ingestor = (VerifiedIngestor if verified else ledger.DealIngestor)(source, self.repo)
-        dependencies = dict(account_lookup=self.repo, checkpoints=self.repo,
-                            config=ledger.RecoveryConfig(overlap=timedelta(seconds=1), bootstrap_start=self.start),
-                            clock=self.clock, ingestor=ingestor, coordinator=self.coordinator)
-        dependencies.update(changes)
-        return ledger.RecoveryManager(**dependencies), source
+        self.start, self.end, self.clock = fixture.start, fixture.end, fixture.clock
+        self.coordinator = fixture.coordinator
+        self.manager = fixture.manager
 
     def task(self, coroutine):
         task = asyncio.create_task(coroutine)

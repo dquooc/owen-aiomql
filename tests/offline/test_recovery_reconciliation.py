@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 import unittest
 from uuid import UUID
 
-import test_deal_ingestion as fixtures
+from ledger_fixtures import LedgerFixture
 from test_deal_ingestion import FakeSource
 from test_deal_normalizer import ledger, raw_deal
 from test_ledger_recovery_manager import CountingClock
@@ -19,9 +19,7 @@ from test_ledger_recovery_manager import CountingClock
 
 class RecoveryReconciliationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        fixture = fixtures.DealIngestionTests()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+        fixture = LedgerFixture(self)
         self.repo, self.account = fixture.repo, fixture.account
         self.start = fixture.start.replace(microsecond=123000)
         self.end = self.start + timedelta(minutes=1, microseconds=456)

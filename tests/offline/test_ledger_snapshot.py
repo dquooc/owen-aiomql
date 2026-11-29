@@ -8,15 +8,13 @@ from unittest.mock import patch
 import unittest
 from uuid import UUID
 
-import test_deal_ingestion as fixtures
+from ledger_fixtures import LedgerFixture
 from test_deal_normalizer import ledger, raw_deal
 
 
 class LedgerSnapshotTests(unittest.TestCase):
     def setUp(self):
-        fixture = fixtures.DealIngestionTests()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+        fixture = LedgerFixture(self)
         self.repo, self.account, self.path = fixture.repo, fixture.account, fixture.path
         self.start = fixture.start
         self.msc = 1700000000123

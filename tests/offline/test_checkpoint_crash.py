@@ -2,20 +2,20 @@
 
 import asyncio
 import sqlite3
+from datetime import timedelta
 from threading import Event, Thread
 from unittest.mock import patch
 import unittest
 
-import test_checkpoint_conditional as fixtures
+from ledger_fixtures import LedgerFixture
 from test_deal_normalizer import ledger
 
 
 class CheckpointCrashTests(unittest.TestCase):
     def setUp(self):
-        fixture = fixtures.ConditionalCheckpointTests()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
-        self.repo, self.account, self.start, self.target = fixture.repo, fixture.account, fixture.start, fixture.target
+        fixture = LedgerFixture(self)
+        self.repo, self.account, self.start = fixture.repo, fixture.account, fixture.start
+        self.target = self.start + timedelta(minutes=1, microseconds=654321)
 
     def test_uncommitted_checkpoint_update_is_rolled_back_on_cancellation(self):
         before = self.repo.advance_checkpoint(self.account, self.start)
