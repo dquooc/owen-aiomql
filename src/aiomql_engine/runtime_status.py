@@ -20,6 +20,12 @@ class RuntimeErrorCategory(StrEnum):
     RECOVERY = 'RECOVERY'
     CANCELLED = 'CANCELLED'
     SHUTDOWN = 'SHUTDOWN'
+    TERMINAL_UNAVAILABLE = 'TERMINAL_UNAVAILABLE'
+    ACCOUNT_UNVERIFIED = 'ACCOUNT_UNVERIFIED'
+    SDK_INITIALIZATION = 'SDK_INITIALIZATION'
+    OWNERSHIP_UNAVAILABLE = 'OWNERSHIP_UNAVAILABLE'
+    READ = 'READ'
+    STORAGE = 'STORAGE'
 
 
 class ReconciliationState(StrEnum):
@@ -46,3 +52,5 @@ class RuntimeHealth:
     reconciliation: ReconciliationState = ReconciliationState.NOT_ATTEMPTED
     checkpoint_known: bool = False
     checkpoint_completed_through: datetime | None = None
+    checkpoint_advanced: bool | None = None
+    shutdown_confirmed: bool | None = None
