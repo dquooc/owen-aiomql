@@ -129,3 +129,5 @@ Keep the damaged original as evidence. A new file has its own cursor space.
 The journal covers lifecycle events only. Health snapshots remain last
 observed, and synchronous writes can delay a transition. Durability has been
 verified offline across process restarts on the local SQLite filesystem.
+
+Use [operational diagnostics](operational_diagnostics.md) for read-only summary and bounded event inspection.

@@ -94,6 +94,17 @@ class JournalRetention:
     stored: int
 
 
+@dataclass(frozen=True, slots=True)
+class JournalSummary:
+    schema_version: int
+    capacity: int
+    stored: int
+    distinct_runs: int
+    latest: JournalEntry | None
+    incomplete_runs: int
+    failed_runs: int
+
+
 def _integer(value, minimum, maximum, name):
     if type(value) is not int or not minimum <= value <= maximum:
         raise ValueError(f'{name} must be an integer between {minimum} and {maximum}')
@@ -282,15 +293,20 @@ class OperationalJournal:
         sequence = _integer(after_sequence, 0, _MAX_ID, 'after_sequence')
         return self._read('run_id = ? AND sequence > ?', (_run(run_id), sequence), 'sequence', limit, kind)
 
-    def latest(self, *, limit: int, kind: str | None = None) -> tuple[JournalEntry, ...]:
-        return self._read('event_id > ?', (0,), 'event_id DESC', limit, kind)
+    def latest(self, *, limit: int, kind: str | None = None,
+               run_id: UUID | None = None) -> tuple[JournalEntry, ...]:
+        return self._read('event_id > ?', (0,), 'event_id DESC', limit, kind, run_id)
 
-    def after(self, event_id: int, *, limit: int, kind: str | None = None) -> tuple[JournalEntry, ...]:
+    def after(self, event_id: int, *, limit: int, kind: str | None = None,
+              run_id: UUID | None = None) -> tuple[JournalEntry, ...]:
         cursor = _integer(event_id, 0, _MAX_ID, 'event_id')
-        return self._read('event_id > ?', (cursor,), 'event_id', limit, kind)
+        return self._read('event_id > ?', (cursor,), 'event_id', limit, kind, run_id)
 
-    def _read(self, where, args, order, limit, kind):
+    def _read(self, where, args, order, limit, kind, run_id=None):
         _integer(limit, 1, MAX_QUERY_LIMIT, 'limit')
+        if run_id is not None:
+            where += ' AND run_id = ?'
+            args = (*args, _run(run_id))
         if kind is not None:
             if type(kind) is not str or kind not in _KINDS:
                 raise ValueError('unknown event kind')
@@ -311,3 +327,22 @@ class OperationalJournal:
             capacity = _validate_schema(db)
             stored, = db.execute('SELECT COUNT(*) FROM journal_events').fetchone()
             return JournalRetention(capacity, stored)
+
+    def summary(self) -> JournalSummary:
+        """Aggregate persisted evidence in one read-only snapshot; no live status."""
+        _verify_header(self._path)
+        with _connect(self._path) as db:
+            db.execute('BEGIN')
+            capacity = _validate_schema(db)
+            stored, runs = db.execute(
+                'SELECT COUNT(*), COUNT(DISTINCT run_id) FROM journal_events').fetchone()
+            latest = db.execute(
+                f'SELECT {_COLUMNS} FROM journal_events ORDER BY event_id DESC LIMIT 1').fetchone()
+            incomplete, failed = db.execute("""
+                SELECT COALESCE(SUM(supervisor_state NOT IN ('STOPPED', 'FAILED')), 0),
+                       COALESCE(SUM(supervisor_state = 'FAILED'), 0)
+                FROM journal_events
+                WHERE event_id IN (SELECT MAX(event_id) FROM journal_events GROUP BY run_id)
+            """).fetchone()
+            return JournalSummary(SCHEMA_VERSION, capacity, stored, runs,
+                                  None if latest is None else _entry(latest), incomplete, failed)
