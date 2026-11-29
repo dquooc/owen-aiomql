@@ -369,3 +369,158 @@ skips, 12.360s, exit 0. The two added runner tests cover successful one-fetch
 composition/negative identity/cleanup and a non-demo rejection before history.
 `git diff --check` passed. Native testing did not execute the old A10 live suite
 or unrestricted pytest discovery.
+
+## A17 one-shot read-only recovery
+
+A17 extends the accepted A16 session with one explicitly requested recovery into
+an existing durable SQLite ledger. Windows source-level A17 acceptance passed on
+MetaQuotes-Demo. See the [accepted release record](windows_release_provenance.md#accepted-phase-2-release-record).
+
+Defaults remain offline, MT5 disabled and recovery disabled. `database_path` now
+defaults to `None`, so an omitted path cannot silently select a fallback ledger.
+With recovery enabled, the startup gate requires read-only mode, MT5 enabled,
+dry-run/read-only true, trading/order submission false, explicit expected MT5
+login/server, an explicit durable database path and a broker namespace. Overlap
+must be nonnegative and no larger than the configured A16 history limit.
+
+Additional explicit `AIOMQL_ENGINE_` settings:
+
+| Suffix | Default | Contract |
+| --- | --- | --- |
+| DATABASE_PATH | unset | Existing ledger file; no temporary/fallback database or parent creation by the engine |
+| RECOVERY_BROKER_NAMESPACE | unset | Explicit namespace bound to the expected terminal/broker configuration |
+| RECOVERY_BOOTSTRAP_START | unset | ISO-8601 aware datetime, canonicalized to UTC; required by the existing planner when no checkpoint exists |
+
+The existing `RECOVERY_ENABLED`, `RECOVERY_OVERLAP_MS`, and A16 identity/history
+limit settings retain their meanings. Unknown accounts fail closed. Account
+provisioning remains a separate action using existing repository APIs; engine
+composition never registers accounts, creates UUIDs or switches terminal accounts.
+
+`compose_runtime(..., repository_factory=None, recovery_clock=None)` accepts
+optional test seams in addition to `session_factory`. After the pure safety gate,
+`OneShotRecovery` resolves the explicit existing file, opens the accepted
+SQLiteDealRepository and resolves its registered AccountRef by configured
+namespace/server/login. Repository account identity must match the configuration.
+The session is constructed only after that lookup succeeds. There is no clock
+capture, source fetch, ingestion or recovery execution during composition.
+The caller owns finally-protected shutdown, as with A16.
+
+`aiomql_engine.ledger_api.load_ledger()` uses the isolated-package pattern already
+used in A10 to load the original `src/aiomql/ledger/` code without executing the
+legacy `aiomql` trading root. Loading is lazy and cached under one private engine
+namespace, with cleanup on import failure. This is not a second ledger
+implementation: normalization, repository, planner, manager and evaluator source
+remain unchanged. All A17 ledger objects use this single namespace's types and
+coordinator. Do not mix model instances independently loaded under another package
+name; persisted account UUIDs/data retain the existing schema and semantics.
+This source-level loading does not establish frozen-bundle packaging support.
+
+`runtime.run()` executes one requested recovery on a foreground event loop. A
+caller already running an event loop uses `await runtime.run_async()`; the sync
+recovery path rejects nested-loop use before native work and closes its ledger.
+The ordinary offline/A16-only sync paths still do not own an event loop.
+Reusing the same recovery runtime is rejected; an explicit replay requires a new
+composition. No scheduler, periodic task, worker or automatic retry is introduced.
+
+Execution uses the A16 session and the existing MetaTraderDealHistorySource,
+DealIngestor and RecoveryManager. The manager captures one horizon and prepares
+once. A bounded ingestion seam validates that exact planned range before calling
+the existing ingestor/source: an oversized range is rejected, never clamped,
+chunked, substituted with bootstrap bounds or silently advanced. Missing/future
+bootstrap and invalid checkpoint ranges fail under the existing planner. A16
+also retains its own native history guards/limit. Ledger/config identity checks
+and native pre/post account guards all remain required.
+
+Runtime exposes:
+
+- `recovery_status`: NOT_REQUESTED, REQUESTED, PENDING_RECONCILIATION, FAILED, or
+  COMPLETED according to actual execution/accepted manager outcome.
+- `recovery_result`: the original RecoveryResult, or None when no result exists.
+- `recovery_assurance`: the actual ingestion evidence assurance, or None if no
+  guarded batch evidence was produced; it is never inferred from success/counts.
+
+For a clean current MT5 batch the unchanged chain is
+`CALL_COMPLETED_UNVERIFIED -> INDETERMINATE / EVIDENCE_INSUFFICIENT ->
+PENDING_RECONCILIATION`, with identical checkpoint before/after. A preserved
+conflict still yields the existing REJECTED / CONFLICT_PRESENT and FAILED outcome.
+There is no policy change to force APPROVED or checkpoint completion.
+The sync exit status is 0 for pending/not-requested and 1 for an actual failed
+RecoveryResult; operational failures/cancellation propagate after cleanup.
+Safe run_engine status logs distinguish pending from failed and contain no config,
+path, account identity or arbitrary error dumps.
+
+`run_engine` closes repository and session in finally on success or failure.
+Explicit composition callers must also always call shutdown. Repository close is
+idempotent, including startup failure and cancellation; session cleanup is attempted
+even if repository cleanup raises. Earlier per-record commits survive failures
+according to the existing ledger contract. Fresh composition/reopen preserves
+duplicates and conflict observations without inventing a checkpoint.
+
+Focused fake-SDK tests are in `tests/offline/test_engine_recovery.py`, including
+real SQLite reopen/replay, exact bounds/horizon/fetch count, absence of checkpoint
+advancement, startup/storage/cancellation cleanup, source assurance, status logging
+and isolated imports. They never connect to native MT5. A separate opt-in
+Windows native runner in `tools/windows/accept_a17_readonly.py` verifies the
+same read-only contract against a dedicated demo ledger. This release requires
+no production database migration.
+
+Phase 2 verification on 2026-11-28 used Windows Python 3.13.18. All 35 focused
+A17 tests and all 525 focused ledger tests passed. The provisional source is in
+`c4c7322`. Phase 2 tests also confirm that cleanup preserves the original
+startup or reconciliation failure and that earlier committed deals remain
+durable. The later Windows runs confirmed one bounded fetch per attempt,
+durable duplicate replay and no checkpoint advancement.
+
+## A18 explicit runtime lifecycle and health
+
+Compose a fresh runtime for each invocation. Call `run()` from synchronous
+code or `await run_async()` for recovery from an existing event loop. A runtime
+starts in `CREATED`, enters `STARTING` during startup and reports `RUNNING` once
+startup succeeds. A failed recovery result reports `DEGRADED` and retains its
+existing return code. An operational exception or cancellation releases owned
+resources and reports `FAILED`. Explicit shutdown passes through `STOPPING`
+to `STOPPED`, or to `FAILED` if cleanup raises. Shutdown is idempotent and any
+new run after leaving `CREATED` raises `RuntimeLifecycleError`.
+
+Each runtime owns its repository and its session. A supplied factory must
+return an exclusively owned session. The native adapter allows one engine-owned
+MT5 session per process. A competing runtime fails before native initialization
+and cannot shut down the owner. Shutdown rejects an active runtime operation.
+Native SDK calls execute synchronously on the calling thread. An asyncio
+cancellation is delivered when control returns to a cancellation point. No
+worker, retry, reconnect, or polling is started. Coordination with another
+process or legacy SDK client requires external isolation.
+
+`runtime.health_snapshot()` returns an immutable `RuntimeHealth` value without
+I/O. Connection status is the last known session status, with `None` for an
+unknown state. The UTC timestamps record entry into the bounded history source
+and its successful return. Later ingestion guards, storage and reconciliation
+have their own outcomes. The snapshot carries only a fixed error category. It
+reports `NOT_ATTEMPTED` when reconciliation produced no result because it was
+skipped, and `UNKNOWN` if the downstream operation raised after source evidence
+was produced. `checkpoint_known` distinguishes an unavailable boundary from a
+known absence of a checkpoint. A completed-through value comes from the ledger
+result and survives shutdown in the snapshot.
+
+All 41 focused runtime and read-only session tests passed. An integration test
+also observed one guarded fetch, `INDETERMINATE` reconciliation, and an
+unchanged pre-existing checkpoint after reopening SQLite. The full offline
+suite at that stage ran 795 tests, with 794 passes and one skip because Windows
+did not permit creating a symlink. The subsequent native A17/A18 runs passed
+lifecycle, health, account guards and deterministic shutdown.
+
+## Phase 2 Windows acceptance checklist
+
+- Use a connected, already authenticated Windows MT5 demo terminal and a
+  dedicated `a17_acceptance.sqlite3` inside the project with a pre-registered
+  matching account and no checkpoint. Supply explicit read-only recovery
+  settings and opt in only for the runner process as documented in
+  [Windows tooling](../tools/windows/README.md#phase-2-source-level-native-acceptance).
+- Run `python -B tools/windows/accept_a17_readonly.py`. Confirm one bounded
+  history fetch, the expected account guards, an indeterminate result, an
+  unchanged checkpoint, and a stopped and disconnected runtime. The sanitized
+  report must record zero native writes and zero trapped mutation attempts.
+- Verify the full `onedir` distribution and sidecar, then run the default offline
+  smoke. For the integrated profile, run the bounded replay from the executable
+  against the selected demo terminal. Consult the accepted evidence and
+  [release provenance procedure](windows_release_provenance.md).

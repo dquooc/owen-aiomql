@@ -1,0 +1,31 @@
+name: Offline tests
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: src
+      PYTHONNOUSERSITE: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.13'
+      - name: Run offline unittest suite
+        shell: pwsh
+        run: |
+          python -c "from importlib.util import find_spec; assert find_spec('MetaTrader5') is None, 'Native MT5 must be absent from CI'"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -S -B -m unittest discover -s tests/offline -p 'test_*.py' -v
+          exit $LASTEXITCODE

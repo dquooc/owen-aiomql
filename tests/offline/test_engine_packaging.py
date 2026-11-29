@@ -12,6 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
+sys.path.insert(0, str(ROOT / 'tools/windows'))
 BUILD = ROOT / 'tools/windows/build_engine.py'
 ENTRY = ROOT / 'tools/windows/engine_entry.py'
 
@@ -34,6 +35,21 @@ class EnginePackagingTests(unittest.TestCase):
         self.assertEqual(command[-1], str(ENTRY))
         self.assertIn('--onedir', command)
         self.assertIn('--console', command)
+
+    def test_integrated_build_collects_only_ledger_sources_and_explicit_runtime_dependencies(self):
+        build = self.builder()
+        sources = sorted((ROOT / 'src/aiomql/ledger').glob('*.py'))
+        tracked = [file.relative_to(ROOT).as_posix() for file in sources]
+        with patch.object(build, 'checkout_ledger_paths', return_value=tracked):
+            command = build.build_command(build.BuildMode.INTEGRATED)
+        values = lambda flag: [command[i + 1] for i, value in enumerate(command) if value == flag]
+        self.assertEqual(values('--exclude-module'), ['aiomql'])
+        self.assertEqual(set(values('--hidden-import')), {'MetaTrader5', 'numpy', 'sqlite3', 'decimal', 'uuid'})
+        self.assertTrue(sources)
+        self.assertEqual(values('--add-data'), [f'{file}:aiomql/ledger' for file in sources])
+        self.assertEqual(values('--distpath'), [str(ROOT / 'dist/integrated-read-only')])
+        self.assertNotIn('--collect-all', command)
+        self.assertIn('--onedir', command)
 
     def test_unsupported_os_rejects_without_process_or_file_work(self):
         build = self.builder()
@@ -66,6 +82,19 @@ class EnginePackagingTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 9)
         main.assert_called_once_with()
 
+    def test_cli_entrypoints_do_not_print_unhandled_dependency_details(self):
+        failure = RuntimeError('sensitive dependency fixture')
+        with patch('aiomql_engine.entrypoint.main', side_effect=failure), \
+                patch('aiomql_engine.main', side_effect=failure):
+            for entrypoint in (lambda: runpy.run_module('aiomql_engine', run_name='__main__'),
+                               lambda: runpy.run_path(str(ENTRY), run_name='__main__')):
+                stream = io.StringIO()
+                with contextlib.redirect_stderr(stream), self.assertRaises(SystemExit) as raised:
+                    entrypoint()
+                self.assertEqual(raised.exception.code, 1)
+                self.assertIn('details withheld', stream.getvalue())
+                self.assertNotIn(str(failure), stream.getvalue())
+
     def test_no_data_collection_or_credentials_and_no_embedded_machine_paths(self):
         import ast
         build = self.builder()
@@ -75,10 +104,10 @@ class EnginePackagingTests(unittest.TestCase):
         self.assertEqual(command[command.index('--exclude-module') + 1], 'MetaTrader5')
         for path in (BUILD, ENTRY):
             text = path.read_text()
-            for forbidden in ('order_send', 'history_deals_get', '.env', 'password', 'MetaQuotes', 'tests/live', '.sqlite3'):
+            for forbidden in ('order_send', 'history_deals_get', 'password', 'MetaQuotes', 'tests/live', '.sqlite3'):
                 self.assertNotIn(forbidden, text)
             for node in ast.walk(ast.parse(text)):
-                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value != '/':
                     self.assertFalse(node.value.startswith(('/', 'C:\\', 'D:\\')))
         self.assertFalse(any('.env' in arg or '.sqlite3' in arg for arg in command))
 

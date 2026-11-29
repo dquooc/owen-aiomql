@@ -5,13 +5,14 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src'))
 
@@ -92,6 +93,72 @@ class EngineMT5ReadOnlyTests(unittest.TestCase):
         return asyncio.run(session.history_deals_get(
             date_from=kwargs.get('start', self.start), date_to=kwargs.get('end', self.end)))
 
+    def test_frozen_session_requires_running_terminal_before_sdk_import(self):
+        with patch('aiomql_engine.mt5_readonly.sys.frozen', True, create=True), \
+                patch('aiomql_engine.mt5_readonly._terminal_path', side_effect=OSError('absent')) as resolve:
+            with self.assertRaises(self.Error):
+                self.session().open()
+            resolve.assert_not_called()
+            self.config = replace(self.config, mt5_terminal_pid=1234)
+            with self.assertRaises(self.Error):
+                self.session().open()
+            resolve.assert_called_once_with(1234)
+        self.assertEqual((self.loads, self.sdk.events), (0, []))
+
+    def test_explicit_terminal_is_rechecked_bound_and_verified_without_credentials(self):
+        terminal = Path(__file__).resolve().with_name('terminal64.exe')
+        self.config = replace(self.config, mt5_terminal_pid=1234)
+        self.sdk.terminal.path = str(terminal.parent)
+        with patch('aiomql_engine.mt5_readonly._terminal_path', return_value=terminal) as resolve, \
+                patch.object(self.sdk, 'initialize', return_value=True) as initialize:
+            session = self.session()
+            session.open()
+            self.assertEqual(self.history(session), ())
+            session.shutdown()
+            initialize.assert_called_once_with(str(terminal), timeout=10000)
+            self.assertEqual(resolve.call_count, 2)
+        self.assertEqual(self.sdk.events.count('shutdown'), 1)
+
+        self.sdk.terminal.path = str(terminal.parent.parent)
+        with patch('aiomql_engine.mt5_readonly._terminal_path', return_value=terminal), \
+                patch.object(self.sdk, 'initialize', return_value=True):
+            with self.assertRaises(self.Error):
+                self.session().open()
+        self.assertEqual(self.sdk.events.count('shutdown'), 2)
+
+    def test_loader_failure_does_not_close_owner_and_confirmed_shutdown_allows_next_session(self):
+        owner = self.session()
+        owner.open()
+        contender = self.Session(self.config, sdk_loader=Mock(side_effect=OSError('unavailable')))
+        with self.assertRaises(self.Error):
+            contender.open()
+        contender.shutdown()
+        self.assertTrue(owner.connected)
+        self.assertNotIn('shutdown', self.sdk.events)
+        owner.shutdown()
+        fresh = self.session()
+        fresh.open()
+        fresh.shutdown()
+        self.assertEqual(self.sdk.events.count(('initialize', 10000)), 2)
+        self.assertEqual(self.sdk.events.count('shutdown'), 2)
+
+    def test_exact_true_shutdown_releases_ownership_once_for_each_session(self):
+        original_shutdown = self.sdk.shutdown
+
+        def confirmed_shutdown():
+            original_shutdown()
+            return True
+
+        self.sdk.shutdown = confirmed_shutdown
+        for _ in range(2):
+            session = self.session()
+            session.open()
+            session.shutdown()
+            session.shutdown()
+
+        self.assertEqual(self.sdk.events.count(('initialize', 10000)), 2)
+        self.assertEqual(self.sdk.events.count('shutdown'), 2)
+
     def test_session_construction_is_lazy_and_open_shutdown_are_once(self):
         session = self.session()
         self.assertEqual((self.loads, self.sdk.events), (0, []))
@@ -126,11 +193,11 @@ class EngineMT5ReadOnlyTests(unittest.TestCase):
         self.assertIn(('history', utc, utc), self.sdk.events)
 
     def test_invalid_or_excessive_history_ranges_fail_before_fetch(self):
+        session = self.session()
+        session.open()
         for start, end in ((self.start.replace(tzinfo=None), self.end),
                            (self.end, self.start), (self.start, self.start + timedelta(days=8))):
             with self.subTest(start=start):
-                session = self.session()
-                session.open()
                 with self.assertRaises((ValueError, self.Error)):
                     self.history(session, start=start, end=end)
         self.assertFalse(any(isinstance(e, tuple) and e[0] == 'history' for e in self.sdk.events))
@@ -174,18 +241,122 @@ class EngineMT5ReadOnlyTests(unittest.TestCase):
         self.assertNotIn('fake-password-secret', str(caught.exception))
         self.assertEqual(self.sdk.events.count('shutdown'), 1)
 
-    def test_shutdown_exception_is_sanitized_and_never_retried(self):
-        def fail():
-            self.sdk.events.append('shutdown')
-            raise RuntimeError('fake-password-secret')
-        self.sdk.shutdown = fail
-        session = self.session()
-        session.open()
-        with self.assertRaises(self.Error) as caught:
-            session.shutdown()
-        self.assertNotIn('fake-password-secret', str(caught.exception))
-        session.shutdown()
-        self.assertEqual(self.sdk.events.count('shutdown'), 1)
+    def _assert_poison_failure(self, case):
+        script = r'''
+import asyncio
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from aiomql_engine.config import EngineConfig, EngineMode
+from aiomql_engine.mt5_readonly import MT5ReadOnlySession, ReadOnlySessionError
+
+case = sys.argv[1]
+config = EngineConfig(mode=EngineMode.READ_ONLY, mt5_enabled=True,
+                      mt5_expected_login=123, mt5_expected_server='demo-server')
+sentinel = 'synthetic SDK detail'
+sdk = SimpleNamespace(
+    initialize=Mock(return_value=case != 'startup'),
+    account_info=Mock(return_value=SimpleNamespace(login=123, server='demo-server')),
+    terminal_info=Mock(return_value=SimpleNamespace(connected=True)),
+    history_deals_get=Mock(return_value=()),
+    shutdown=Mock(),
+)
+if case == 'false':
+    sdk.shutdown.return_value = False
+elif case == 'unexpected-int':
+    sdk.shutdown.return_value = 1
+elif case == 'unexpected-string':
+    sdk.shutdown.return_value = 'success'
+elif case in ('interrupt', 'cancellation'):
+    sdk.shutdown.side_effect = KeyboardInterrupt(sentinel)
+else:
+    sdk.shutdown.side_effect = RuntimeError(sentinel)
+
+owner = MT5ReadOnlySession(config, sdk_loader=lambda: sdk)
+if case == 'startup':
+    operation = owner.open
+    expected = 'initialization failed'
+else:
+    owner.open()
+    if case == 'read':
+        sdk.account_info.side_effect = RuntimeError(sentinel)
+        operation = lambda: asyncio.run(owner.account_info())
+        expected = 'MT5 read failed'
+    elif case == 'cancellation':
+        async def cancel_read():
+            task = asyncio.create_task(owner.account_info())
+            await asyncio.sleep(0)
+            task.cancel()
+            await task
+        operation = lambda: asyncio.run(cancel_read())
+        expected = None
+    else:
+        operation = owner.shutdown
+        expected = 'shutdown'
+
+try:
+    operation()
+except (ReadOnlySessionError, KeyboardInterrupt, asyncio.CancelledError) as error:
+    if case == 'interrupt':
+        assert isinstance(error, KeyboardInterrupt) and sentinel not in str(error)
+    elif case == 'cancellation':
+        assert isinstance(error, asyncio.CancelledError)
+    else:
+        assert isinstance(error, ReadOnlySessionError)
+        assert expected in str(error) and sentinel not in str(error)
+    if case in ('startup', 'read', 'cancellation'):
+        assert error.__notes__ == ['MT5 shutdown unconfirmed; this process cannot reopen MT5.']
+else:
+    raise AssertionError('uncertain shutdown did not surface')
+
+owner.shutdown()
+owner.shutdown()
+assert sdk.shutdown.call_count == 1
+for _ in range(2):
+    contender_sdk = SimpleNamespace(**vars(sdk))
+    contender_sdk.initialize = Mock(return_value=True)
+    contender_sdk.shutdown = Mock()
+    contender = MT5ReadOnlySession(config, sdk_loader=lambda: contender_sdk)
+    try:
+        contender.open()
+    except ReadOnlySessionError:
+        pass
+    else:
+        raise AssertionError('MT5 reopened after uncertain shutdown')
+    contender.shutdown()
+    contender_sdk.initialize.assert_not_called()
+    contender_sdk.shutdown.assert_not_called()
+'''
+        response = subprocess.run(
+            [sys.executable, '-B', '-c', script, case], cwd=Path(__file__).resolve().parents[2],
+            env={**os.environ, 'PYTHONPATH': str(Path(__file__).resolve().parents[2] / 'src')},
+            text=True, capture_output=True, timeout=15,
+        )
+        self.assertEqual(response.returncode, 0, response.stderr)
+
+    def test_poison_after_raised_shutdown(self):
+        self._assert_poison_failure('shutdown')
+
+    def test_poison_after_false_shutdown(self):
+        self._assert_poison_failure('false')
+
+    def test_poison_after_unexpected_shutdown_status(self):
+        for case in ('unexpected-int', 'unexpected-string'):
+            with self.subTest(case=case):
+                self._assert_poison_failure(case)
+
+    def test_poison_after_interrupted_shutdown(self):
+        self._assert_poison_failure('interrupt')
+
+    def test_poison_after_failed_initialize_preserves_startup_error(self):
+        self._assert_poison_failure('startup')
+
+    def test_poison_after_failed_read_preserves_read_error(self):
+        self._assert_poison_failure('read')
+
+    def test_poison_after_failed_cleanup_preserves_cancellation(self):
+        self._assert_poison_failure('cancellation')
 
     def test_initialize_cancellation_closes_once(self):
         self.sdk.failure = asyncio.CancelledError()

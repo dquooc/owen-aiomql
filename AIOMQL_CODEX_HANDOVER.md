@@ -2,7 +2,7 @@
 
 > **Purpose:** Transfer the complete working context of the AIOMQL/MT5 Engine project into Codex so work can continue without reconstructing the roadmap from chat history.
 >
-> **Updated:** 2026-11-03
+> **Updated:** 2026-11-28
 >
 > **Local Windows repository:** `E:\BLC\Dev_AI_MT5`
 >
@@ -249,11 +249,29 @@ A13 Build AIOMQL_Engine.exe                   COMPLETE ON WINDOWS
 A14 Local Release Readiness                   OFFLINE/LOCAL CHECKS COMPLETED
 A15 Final Local Acceptance                    OFFLINE RELEASE + BOUNDED
                                               MT5 LIVE READ-ONLY ACCEPTED
+A16 Engine read-only MT5 session               ACCEPTED
+A17 One-shot durable read-only recovery        WINDOWS NATIVE ACCEPTED
+A18 Explicit runtime lifecycle and health      WINDOWS NATIVE ACCEPTED
+A19.1 Windows release provenance              ACCEPTED
+A19.2 Windows offline-only bundle              ACCEPTED
+A19.3 Windows integrated MT5 read-only bundle   ACCEPTED
+A20 Phase 2 integration and release record     VERIFIED LOCALLY / REVIEW PENDING
 ```
 
-A10.1 and A10.2 have passed on Windows. The accepted release remains scoped to
-offline/local execution and explicit bounded live read-only tests; it does not
-activate an MT5 runtime service, automatic recovery, or broker writes.
+Phase 2 is accepted for Windows offline startup and explicitly enabled MT5
+read-only recovery. Live trading readiness remains unassessed and outside the
+accepted scope. The A20 review branch was created from verified remote
+`main` at `95d1b7f1ae1209e359770dcdfe99bf373d919801` and fast-forwarded to the A19.3
+source commit `9cdbe55bacaa513b2f2efbaae075276acbb5bdaf`. The accepted commits retain their
+original IDs. A20 changes release documentation only.
+
+The A20 Windows Python 3.13.18 regression ran 800 tests with 799 passes and one
+expected skip because Windows did not permit symlink creation. The source and
+packaged native checks reported zero broker mutations. Both artifact manifests,
+including their original source SHAs, and the native acceptance results are
+recorded in the [Phase 2 release record](docs/windows_release_provenance.md#accepted-phase-2-release-record).
+The approval steps for Git integration into `main`, release tags and publishing
+remain pending.
 
 ---
 
@@ -1360,7 +1378,10 @@ Never let Cloud claim live MT5 acceptance.
 
 # 24. CURRENT ACCEPTANCE / WORKTREE STATE
 
-## A10 closed — no new phase started
+## Historical A10 acceptance
+
+This subsection records the historical A10 handoff. For current acceptance and
+development status, see section 6.
 
 The reviewed A10 result is **ACCEPTED in the bounded live read-only scope**.
 Both live tests passed and the pre/post offline suites each passed 702/702.

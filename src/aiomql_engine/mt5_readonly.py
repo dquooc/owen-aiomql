@@ -10,7 +10,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
-from threading import RLock
+from logging import getLogger
+from pathlib import Path
+import sys
+from threading import Lock, RLock
 from typing import Any, Protocol
 
 from .config import EngineConfig
@@ -42,6 +45,18 @@ class ReadOnlySession(Protocol):
 
 SessionFactory = Callable[[EngineConfig], ReadOnlySession]
 
+# The native package exposes one connection per process. A second engine
+# session must never initialize or shut down the first session's connection.
+# If native shutdown cannot be confirmed, leave this lock held for the lifetime
+# of the process. There is no safe owner to hand an uncertain connection to.
+_SDK_OWNER = Lock()
+_LOG = getLogger('aiomql_engine.mt5')
+
+
+def _terminal_path(pid: int) -> Path:
+    from .windows_terminal import running_terminal_path
+    return running_terminal_path(pid)
+
 
 def _load_sdk() -> Any:
     return import_module('MetaTrader5')
@@ -71,7 +86,8 @@ class MT5ReadOnlySession:
     boundary, not a Python sandbox or proof against external A -> B -> A switches.
     """
 
-    __slots__ = ('__config', '__loader', '__calls', '__attempted', '__opened', '__closed', '__lock')
+    __slots__ = ('__config', '__loader', '__calls', '__attempted', '__opened', '__closed', '__lock',
+                 '__terminal_path', '__owns_sdk')
 
     def __init__(self, config: EngineConfig, *, sdk_loader: Callable[[], Any] = _load_sdk):
         if not evaluate_startup_safety(config).read_only_mt5:
@@ -80,10 +96,12 @@ class MT5ReadOnlySession:
         self.__config = config
         self.__loader = sdk_loader
         self.__calls: _ReadCalls | None = None
+        self.__owns_sdk = False
         self.__attempted = False
         self.__opened = False
         self.__closed = False
         self.__lock = RLock()
+        self.__terminal_path: Path | None = None
 
     def _invoke(self, stage: str, call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         try:
@@ -91,13 +109,11 @@ class MT5ReadOnlySession:
         except Exception:
             raise ReadOnlySessionError(f'MT5 {stage} failed; SDK details withheld') from None
 
-    def _cleanup_after_error(self) -> None:
+    def _cleanup_after_error(self, primary: BaseException) -> None:
         try:
             self.shutdown()
-        except Exception:
-            # Preserve the original failure/cancellation. Shutdown was attempted
-            # once and the session is permanently closed even if native cleanup failed.
-            pass
+        except BaseException:
+            primary.add_note('MT5 shutdown unconfirmed; this process cannot reopen MT5.')
 
     def open(self) -> None:
         with self.__lock:
@@ -106,21 +122,42 @@ class MT5ReadOnlySession:
             if self.__opened:
                 return
             try:
+                pid = self.__config.mt5_terminal_pid
+                if getattr(sys, 'frozen', False) and pid is None:
+                    raise ReadOnlySessionError('packaged MT5 requires an explicitly selected terminal PID')
+                if pid is not None:
+                    self.__terminal_path = self._invoke('terminal process selection', _terminal_path, pid)
                 sdk = self._invoke('SDK loading', self.__loader)
+                _LOG.debug('MT5 SDK loaded')
                 # Retain only named read/lifecycle callables, never the SDK facade.
                 self.__calls = self._invoke('read API binding', lambda: _ReadCalls(
                     sdk.initialize, sdk.account_info, sdk.terminal_info,
                     sdk.history_deals_get, sdk.shutdown))
+                terminal_args = ()
+                if pid is not None:
+                    if self._invoke('terminal process verification', _terminal_path, pid) != self.__terminal_path:
+                        raise ReadOnlySessionError('selected terminal process changed before initialization')
+                    terminal_args = (str(self.__terminal_path),)
+                if not _SDK_OWNER.acquire(blocking=False):
+                    raise ReadOnlySessionError('MT5 ownership is unavailable in this process')
+                self.__owns_sdk = True
+                _LOG.debug('MT5 initialize requested')
                 self.__attempted = True
-                if self._invoke('initialize', self.__calls.initialize,
+                if self._invoke('initialize', self.__calls.initialize, *terminal_args,
                                 timeout=self.__config.mt5_timeout_ms) is not True:
                     raise ReadOnlySessionError('MT5 initialization failed')
                 self._invoke('account verification', self._account)
                 self._invoke('terminal verification', self._terminal)
                 self.__opened = True
-            except BaseException:
-                self._cleanup_after_error()
+                _LOG.debug('MT5 startup account and terminal verified')
+            except BaseException as error:
+                self._cleanup_after_error(error)
                 raise
+
+    @property
+    def connected(self) -> bool:
+        """Last known session status, available while a synchronous call is running."""
+        return self.__opened
 
     def _account(self) -> AccountInfo:
         value = self._invoke('account read', self.__calls.account_info)
@@ -134,6 +171,10 @@ class MT5ReadOnlySession:
         value = self._invoke('terminal read', self.__calls.terminal_info)
         if _field(value, 'connected') is not True:
             raise ReadOnlySessionError('MT5 terminal is not connected')
+        if self.__terminal_path is not None:
+            folder = _field(value, 'path')
+            if not isinstance(folder, str) or Path(folder).resolve() != self.__terminal_path.parent:
+                raise ReadOnlySessionError('MT5 is connected to a different terminal installation')
         return TerminalInfo(connected=True)
 
     async def _read(self, operation: Callable[[], Any]) -> Any:
@@ -144,8 +185,8 @@ class MT5ReadOnlySession:
                 if not self.__opened or self.__closed:
                     raise ReadOnlySessionError('MT5 session is not open')
                 return self._invoke('read', operation)
-        except BaseException:
-            self._cleanup_after_error()
+        except BaseException as error:
+            self._cleanup_after_error(error)
             raise
 
     async def account_info(self) -> AccountInfo:
@@ -167,8 +208,11 @@ class MT5ReadOnlySession:
         def fetch() -> Any:
             self._account()
             self._terminal()
+            _LOG.debug('MT5 pre-fetch account and terminal verified')
+            _LOG.debug('MT5 history fetch from_utc=%s to_utc=%s', start.isoformat(), end.isoformat())
             result = self._invoke('history read', self.__calls.history_deals_get, start, end)
             self._account()
+            _LOG.debug('MT5 post-fetch account verified')
             if result is None:
                 raise ReadOnlySessionError('MT5 history is unavailable')
             return result
@@ -183,5 +227,19 @@ class MT5ReadOnlySession:
             self.__opened = False
             calls, self.__calls = self.__calls, None
             self.__loader = None
-            if self.__attempted and calls is not None:
-                self._invoke('shutdown', calls.shutdown)
+            if not self.__owns_sdk:
+                return
+            if self.__attempted:
+                try:
+                    result = self._invoke('shutdown', calls.shutdown)
+                except KeyboardInterrupt:
+                    raise KeyboardInterrupt() from None
+                except asyncio.CancelledError:
+                    raise asyncio.CancelledError() from None
+                # The SDK documents None; the pinned Windows SDK also returns True.
+                if result is not None and result is not True:
+                    raise ReadOnlySessionError('MT5 shutdown returned an unconfirmed status')
+            _SDK_OWNER.release()
+            self.__owns_sdk = False
+            if self.__attempted:
+                _LOG.debug('MT5 shutdown complete')

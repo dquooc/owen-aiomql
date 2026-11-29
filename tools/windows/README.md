@@ -1,9 +1,9 @@
 # Windows engine packaging and local release record
 
-A12 prepared packaging; the later A13 Windows build produced the local artifact
-recorded below. A10 is now **ACCEPTED for explicit bounded live read-only tests**.
-The packaged engine remains an offline bootstrap; the source-level A10 smoke
-does not add a live SDK/session or automatic recovery to this binary.
+The current Windows profiles are A19.2 offline-only and A19.3 integrated
+read-only. See the [accepted Phase 2 release record](../../docs/windows_release_provenance.md#accepted-phase-2-release-record).
+The following A12/A13 and A10 records document the historical bootstrap and
+source-level validation.
 
 ## Local release record (2026-11-03)
 
@@ -96,3 +96,30 @@ not infer MT5 acceptance merely because an offline executable starts.
 Cloud/Linux checks cover launcher imports, script syntax/structure, mocked command
 construction, the OS guard and offline regression only. They do not validate a
 Windows binary, bundled SDK, terminal connection, signing or deployment.
+
+## Phase 2 source-level native acceptance
+
+`accept_a17_readonly.py` is the opt-in Windows runner for A17 recovery and A18
+runtime health. It requires a logged-in, connected demo terminal and an existing
+`a17_acceptance.sqlite3` inside this checkout. Provision that dedicated ledger
+with the accepted SQLite repository API and a persisted `AccountRef` matching the
+explicit `AIOMQL_ENGINE_RECOVERY_BROKER_NAMESPACE`, expected server and login.
+Provisioning is a separate deliberate step; the engine and runner never register
+or switch accounts. Keep the acceptance database out of production use.
+
+Set `AIOMQL_ENGINE_MODE=read_only`, `AIOMQL_ENGINE_MT5_ENABLED=true`,
+`AIOMQL_ENGINE_RECOVERY_ENABLED=true`, the dedicated `AIOMQL_ENGINE_DATABASE_PATH`,
+explicit expected login/server, broker namespace, and a UTC
+`AIOMQL_ENGINE_RECOVERY_BOOTSTRAP_START` within the configured history limit.
+Keep dry-run/read-only true and trading/order submission false. In a fresh child
+process only, set `AIOMQL_RUN_A17_NATIVE_TESTS=1` and run
+`python -B tools/windows/accept_a17_readonly.py`. Clear the opt-in afterward.
+
+The runner performs one source-history fetch, checks demo identity at native
+read boundaries, traps `order_send`, and checks pending reconciliation and the
+unchanged durable checkpoint. It verifies runtime health before startup, during
+pending reconciliation, and after shutdown. Its JSON report excludes account
+identifiers and database paths. This runner passed for A17 and A18 against an
+actual Windows demo terminal. The
+[Phase 2 release record](../../docs/windows_release_provenance.md#accepted-phase-2-release-record)
+includes the separate smoke evidence from the integrated executable.
