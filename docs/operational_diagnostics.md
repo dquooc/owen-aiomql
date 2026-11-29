@@ -22,15 +22,27 @@ Every command requires `--journal PATH`. Select an existing operational
 journal created by `OperationalJournal.create()`. Diagnostics do not create,
 repair, migrate, rotate or change files. Missing files, unsupported schemas,
 deal ledgers, symlink redirection and hardlink aliases are rejected.
-SQLite connections use URI `mode=ro`.
+SQLite connections use URI `mode=ro`, `query_only=ON`, and memory-only query
+temporary storage. The read guard checks the journal header for every read,
+including underlying summary and event APIs. It does not use `immutable=1`,
+so SQLite locking and transaction snapshot behavior remain active.
 
 Diagnostics support the accepted rollback-journal database format. WAL journals
 are rejected before SQLite is opened because a WAL reader can create shared
 memory sidecars. Converting database modes is an operator action outside this
-CLI. A busy or locked database produces a sanitized error. Run against an
-operator-controlled local directory. File selection and opening are separate
-filesystem operations and do not provide protection against a hostile local
-file owner replacing the selected path concurrently.
+CLI. On Windows, each guarded read holds handles on the file and its ancestor
+directories through SQLite connection closure. Sharing flags deny file writes,
+file replacement, and ancestor renaming during that interval. Reparse points
+are rejected while the handles are acquired. An existing writable handle can
+prevent inspection and returns a sanitized LOCKED error without retries.
+Selection is per operation; a handle does not assert that a later query still
+selects the same file as an earlier query.
+
+Use operator-controlled local directories. The Windows guard is verified
+against replacement and mode-switch attempts. Other platforms retain header
+checks and SQLite read-only locking but have no Windows sharing guard. This
+does not establish race-free identification on arbitrary filesystems or protect
+against privileged filesystem changes.
 
 ## Read persisted evidence
 
