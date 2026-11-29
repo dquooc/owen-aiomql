@@ -122,6 +122,7 @@ class EngineRuntime:
                                 else ReconciliationState(reconciliation.status.value)),
                 checkpoint_known=result is not None,
                 checkpoint_completed_through=None if checkpoint is None else checkpoint.completed_through,
+                checkpoint_advanced=None if result is None else result.checkpoint_before != checkpoint,
             )
             object.__setattr__(self, '_operating', False)
         return status
@@ -177,7 +178,8 @@ class EngineRuntime:
             health = self._health
             session = self.read_only_session
             if health.state in (RuntimeState.RUNNING, RuntimeState.DEGRADED) and isinstance(session, MT5ReadOnlySession):
-                return replace(health, connected=session.connected)
+                connected = None if session.shutdown_confirmed is False else session.connected
+                return replace(health, connected=connected)
             return health
 
     def shutdown(self) -> None:
@@ -212,7 +214,8 @@ class EngineRuntime:
             finally:
                 if self.read_only_session is not None:
                     self.read_only_session.shutdown()
-                    session_closed = True
+                    session_closed = (not isinstance(self.read_only_session, MT5ReadOnlySession)
+                                      or self.read_only_session.shutdown_confirmed is True)
         except BaseException:
             cleanup_failed = True
             if error is None:
@@ -221,8 +224,12 @@ class EngineRuntime:
             error.add_note('Engine resource cleanup also failed; details withheld.')
         finally:
             with self._lock:
-                state = RuntimeState.FAILED if error is not None or cleanup_failed else RuntimeState.STOPPED
-                self._update_health(state=state, last_error=category, connected=False if session_closed else None)
+                confirmed = session_closed and not cleanup_failed
+                if error is None and not confirmed:
+                    category = RuntimeErrorCategory.SHUTDOWN
+                state = RuntimeState.STOPPED if error is None and confirmed else RuntimeState.FAILED
+                self._update_health(state=state, last_error=category, connected=False if session_closed else None,
+                                    shutdown_confirmed=confirmed)
                 object.__setattr__(self, '_operating', False)
 
 

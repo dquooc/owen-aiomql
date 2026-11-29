@@ -524,3 +524,83 @@ lifecycle, health, account guards and deterministic shutdown.
   smoke. For the integrated profile, run the bounded replay from the executable
   against the selected demo terminal. Consult the accepted evidence and
   [release provenance procedure](windows_release_provenance.md).
+
+## A26 engine supervisor
+
+Use one `EngineSupervisor` per lifecycle. Construction has no runtime side
+effects. `start()` composes the engine through the existing startup gate and
+runs any explicitly configured one-shot recovery. The default supervisor uses
+`EngineConfig()` and stays offline, regardless of environment settings. Supply
+an explicit `EngineConfig` to open MT5. A caller that uses environment-based
+configuration must call `load_config()` explicitly and pass the result.
+
+```python
+from aiomql_engine import EngineSupervisor
+
+supervisor = EngineSupervisor()
+try:
+    status = supervisor.start()
+    if status == 0:
+        health = supervisor.health_snapshot()
+finally:
+    supervisor.request_shutdown()
+
+final_health = supervisor.wait_for_shutdown(timeout=0)
+events = supervisor.events()
+```
+
+On an existing asyncio loop, await `start_async()`. The caller owns the
+operation. The supervisor creates no worker, periodic task, or retry. Either
+start API may be used only once. The CLI and the direct `EngineRuntime` APIs
+remain available.
+
+| State | Legal next states | Meaning |
+| --- | --- | --- |
+| `CREATED` | `STARTING`, `STOPPING` | No runtime has been created |
+| `STARTING` | `RUNNING`, `DEGRADED`, `FAILED` | Composition, native open, or explicitly requested one-shot recovery is in progress |
+| `RUNNING` | `STOPPING` | The explicit start returned success |
+| `DEGRADED` | `STOPPING` | Recovery returned a failure result without raising |
+| `STOPPING` | `STOPPED`, `FAILED` | The lifecycle owner is closing resources |
+| `STOPPED`, `FAILED` | Terminal | Waiters can retrieve the final snapshot |
+
+A shutdown request made during startup or recovery records `REQUESTED`. The
+start caller drains that operation and then shuts down. Shutdown requests when
+idle perform cleanup synchronously. Repeated requests during cleanup or after a
+terminal state are idempotent. A request before start closes the supervisor
+without creating a runtime. A waiter can use `wait_for_shutdown(timeout)`
+from another thread, or call it after the operation unwinds. It returns
+`None` on timeout. The thread executing the active operation may check
+with `timeout=0`, but cannot block waiting for itself.
+
+Native calls are synchronous. Cancellation is observed when the caller
+regains control and never closes the SDK during an active native call. The
+supervisor preserves task cancellation and keyboard interrupts while
+sanitizing operational exceptions. `SupervisorOperationError.category`
+identifies bounded categories such as `ACCOUNT_UNVERIFIED`,
+`TERMINAL_UNAVAILABLE`, `SDK_INITIALIZATION`, `OWNERSHIP_UNAVAILABLE`,
+`READ`, `RECOVERY`, `STORAGE`, and `SHUTDOWN`. The snapshot can show
+`FAILED` with `CONFIRMED` cleanup when an operation failed but its resources
+were released. `UNCONFIRMED` records uncertain cleanup. `UNKNOWN` means
+no runtime cleanup status was available, such as after a composition error.
+An unconfirmed native shutdown still poisons process-wide MT5 ownership.
+
+Snapshots and events are immutable local observations. Reading them never
+calls MT5 or opens SQLite. The runtime state can be `RUNNING` during explicit
+recovery while the supervisor is still `STARTING`. Connection status reports
+the last observed read-only session state and can become stale. Read timestamps
+are recorded by the bounded history source. A source read can succeed even
+when subsequent ingestion or reconciliation fails. The last successful
+lifecycle operation records completed start or shutdown separately.
+
+Recovery outcome, reconciliation, and checkpoint are independent fields.
+`PENDING_RECONCILIATION` can coexist with `RUNNING`, and a connection
+alone gives no reconciliation approval. Checkpoint status distinguishes
+`NOT_ATTEMPTED`, `UNKNOWN`, `ABSENT`, and `PRESENT`. A missing
+`checkpoint_advanced` value means recovery did not return enough evidence
+to report advancement. The supervisor never advances a checkpoint itself.
+
+`events()` exposes the finite lifetime transition sequence with UTC
+timestamps and bounded metadata. Events include only kind, state, and a
+fixed error category. They contain no account identity, raw SDK diagnostics,
+credentials, or paths. The history is process-local and is discarded with
+the supervisor.
