@@ -68,7 +68,8 @@ class MonitoringTests(unittest.TestCase):
     def test_shutdown_states_do_not_invent_activity_or_success(self):
         for state in (SupervisorState.STARTING,SupervisorState.STOPPING,SupervisorState.STOPPED):
             with self.subTest(state=state):
-                data=self.report(replace(self.snapshot,state=state,runtime_state=RuntimeState(state.value))).to_dict()
+                data=self.report(replace(self.snapshot,state=state,runtime_state=RuntimeState(state.value),
+                                         shutdown=ShutdownStatus.CONFIRMED if state is SupervisorState.STOPPED else ShutdownStatus.NOT_ATTEMPTED)).to_dict()
                 self.assertEqual(data['supervisor_state'],state)
                 self.assertIsNone(data['reconciliation_approved'])
         failed=replace(self.snapshot,state=SupervisorState.FAILED,shutdown=ShutdownStatus.UNCONFIRMED)
@@ -89,7 +90,8 @@ class MonitoringTests(unittest.TestCase):
     def test_persistence_failure_preserves_local_confirmed_prefix(self):
         from aiomql_engine.journal import JournalErrorCode
         run=uuid4()
-        snapshot=replace(self.snapshot,journal=SupervisorJournalHealth(run,3,4,JournalErrorCode.STORAGE))
+        snapshot=replace(self.snapshot,state=SupervisorState.STOPPING,runtime_state=RuntimeState.STOPPING,
+                         shutdown=ShutdownStatus.IN_PROGRESS,journal=SupervisorJournalHealth(run,3,4,JournalErrorCode.STORAGE))
         entries=(self.entry('STOPPING',4,4,run),)
         data=self.report(snapshot,journal_entries=entries).to_dict()
         self.assertEqual(data['journal'],'ENABLED')
@@ -234,12 +236,12 @@ assert 'aiomql' not in sys.modules
 
     def test_historical_evidence_never_promotes_live_run_or_approval(self):
         live_run, other_run = uuid4(), uuid4()
-        snapshot = replace(self.snapshot, journal=SupervisorJournalHealth(live_run, 1))
-        evidence = (self.entry('RUNNING', 40, 3, other_run),)
+        snapshot = replace(self.snapshot, journal=SupervisorJournalHealth(live_run, 3))
+        evidence = (self.entry('STOPPING', 40, 4, other_run),)
         data = self.report(snapshot, journal_entries=evidence).to_dict()
         self.assertEqual(data['journal_run_id'], str(live_run))
         self.assertEqual(data['historical_run_id'], str(other_run))
-        self.assertEqual(data['confirmed_durable_sequence'], 1)
+        self.assertEqual(data['confirmed_durable_sequence'], 3)
         self.assertIsNone(data['recovery_completed'])
         self.assertIsNone(data['reconciliation_approved'])
         self.assertIsNone(data['broker_account_verified'])

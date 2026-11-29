@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
+import sys
+from types import ModuleType
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -20,6 +22,19 @@ if TYPE_CHECKING:
 SCHEMA_VERSION = 1
 MAX_EVIDENCE_EVENTS = 500
 _MAX_SEQUENCE = 2**63 - 1
+
+
+def _lifecycle_paths():
+    # Enumerate the existing single-use lifecycle, including partial prefixes.
+    paths = [(SupervisorState.CREATED,)]
+    for path in paths:
+        for state in sorted(_TRANSITIONS[path[-1]], key=lambda state: state.value):
+            if state not in path:
+                paths.append((*path, state))
+    return tuple(paths)
+
+
+_LIFECYCLE_PATHS = _lifecycle_paths()
 
 
 class Severity(StrEnum):
@@ -57,6 +72,10 @@ class WarningCode(StrEnum):
     RECONCILIATION_UNKNOWN = 'RECONCILIATION_UNKNOWN'
     RECONCILIATION_REJECTED = 'RECONCILIATION_REJECTED'
     RECOVERY_FAILED = 'RECOVERY_FAILED'
+    OBSERVED_ERROR = 'OBSERVED_ERROR'
+    HISTORICAL_FAILURE = 'HISTORICAL_FAILURE'
+    SHUTDOWN_UNCERTAIN = 'SHUTDOWN_UNCERTAIN'
+    EVIDENCE_NEWER_THAN_SNAPSHOT = 'EVIDENCE_NEWER_THAN_SNAPSHOT'
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +143,14 @@ class MonitoringReport:
         return values
 
 
+def _journal_contract():
+    # Already-read evidence must have its defining module loaded. Never import
+    # it while validating input: even a rejected input must perform no I/O.
+    module = sys.modules.get(__package__ + '.journal')
+    _require(type(module) is ModuleType)
+    return module
+
+
 def _timestamp(value: datetime) -> str:
     return value.isoformat(timespec='microseconds').removesuffix('+00:00') + 'Z'
 
@@ -164,6 +191,8 @@ def _validate_snapshot(snapshot, observed_at) -> None:
         _require(snapshot.reconciliation is ReconciliationState.APPROVED
                  and snapshot.checkpoint is CheckpointStatus.PRESENT
                  and snapshot.checkpoint_completed_through is not None)
+    if snapshot.state is SupervisorState.STOPPED:
+        _require(snapshot.shutdown is ShutdownStatus.CONFIRMED)
     health = snapshot.journal
     if health is not None:
         _require(type(health) is SupervisorJournalHealth)
@@ -172,18 +201,20 @@ def _validate_snapshot(snapshot, observed_at) -> None:
         if health.failed_sequence is None:
             _require(health.failure is None)
         else:
-            from .journal import JournalErrorCode
+            JournalErrorCode = _journal_contract().JournalErrorCode
 
             _sequence(health.failed_sequence, 1)
             _require(health.failed_sequence == health.durable_through + 1
                      and type(health.failure) is JournalErrorCode)
 
 
-def _validate_entries(entries, observed_at) -> None:
+def _validate_entries(entries, observed_at):
     _require(type(entries) is tuple and len(entries) <= MAX_EVIDENCE_EVENTS)
     if not entries:
-        return
-    from .journal import JournalEntry, SCHEMA_VERSION as JOURNAL_SCHEMA, _event_fields
+        return {}
+    journal = _journal_contract()
+    JournalEntry, JOURNAL_SCHEMA = journal.JournalEntry, journal.SCHEMA_VERSION
+    _event_fields = journal._event_fields
 
     previous_id = 0
     runs = {}
@@ -198,12 +229,49 @@ def _validate_entries(entries, observed_at) -> None:
                           SupervisorEvent(entry.kind, entry.timestamp, entry.supervisor_state, entry.error_category))
         except ValueError:
             raise ValueError('Invalid monitoring evidence.') from None
-        previous = runs.get(entry.run_id)
-        if previous is not None:
-            _require(entry.sequence == previous.sequence + 1
-                     and entry.supervisor_state in _TRANSITIONS[previous.supervisor_state])
-        runs[entry.run_id] = entry
+        run = runs.setdefault(entry.run_id, [])
+        if run:
+            _require(entry.sequence == run[-1].sequence + 1
+                     and entry.supervisor_state in _TRANSITIONS[run[-1].supervisor_state])
+        run.append(entry)
         previous_id = entry.event_id
+    for run in runs.values():
+        _require(any(_matches(path, run) for path in _LIFECYCLE_PATHS))
+    return runs
+
+
+def _matches(path, entries):
+    return all(entry.sequence <= len(path) and path[entry.sequence - 1] is entry.supervisor_state
+               for entry in entries)
+
+
+def _same_boundary_error(sequence, entries, snapshot):
+    return all(entry.error_category is snapshot.last_error
+               for entry in entries if entry.sequence == sequence)
+
+
+def _validate_durability(snapshot, runs):
+    if snapshot is None or snapshot.journal is None:
+        return False
+    health = snapshot.journal
+    entries = runs.get(health.run_id, ())
+    if health.failed_sequence is not None:
+        # Persistence stops permanently at the first unconfirmed append. That
+        # append alone can be present after an ambiguous commit; never later ones.
+        _require(not entries or entries[-1].sequence <= health.failed_sequence)
+        _require(any(len(path) >= health.failed_sequence and path[-1] is snapshot.state
+                     and _matches(path, entries) and _same_boundary_error(len(path), entries, snapshot)
+                     for path in _LIFECYCLE_PATHS))
+        return False
+    anchor = max(1, health.durable_through)
+    if health.durable_through == 0:
+        _require(snapshot.state is SupervisorState.CREATED)
+    _require(_same_boundary_error(anchor, entries, snapshot))
+    _require(any(len(path) >= anchor and path[anchor - 1] is snapshot.state
+                 and _matches(path, entries) for path in _LIFECYCLE_PATHS))
+    # Later records can make the supplied snapshot stale. Keep both observations
+    # and explicitly flag their different boundaries; do not update confirmation.
+    return bool(entries and entries[-1].sequence > health.durable_through)
 
 
 def observe(*, observed_at: datetime, snapshot: SupervisorHealth | None = None,
@@ -217,7 +285,8 @@ def observe(*, observed_at: datetime, snapshot: SupervisorHealth | None = None,
     _utc(observed_at)
     if snapshot is not None:
         _validate_snapshot(snapshot, observed_at)
-    _validate_entries(journal_entries, observed_at)
+    runs = _validate_entries(journal_entries, observed_at)
+    newer_evidence = _validate_durability(snapshot, runs)
 
     state = None if snapshot is None else snapshot.state
     runtime = None if snapshot is None else snapshot.runtime_state
@@ -246,6 +315,14 @@ def observe(*, observed_at: datetime, snapshot: SupervisorHealth | None = None,
     warn(approved is None, WarningCode.RECONCILIATION_UNKNOWN, Severity.INFO)
     warn(approved is False, WarningCode.RECONCILIATION_REJECTED, Severity.WARNING)
     warn(recovery is RecoveryStatus.FAILED, WarningCode.RECOVERY_FAILED, Severity.WARNING)
+    warn(snapshot is not None and snapshot.last_error is not None, WarningCode.OBSERVED_ERROR, Severity.WARNING)
+    historical_failed = any(entry.supervisor_state is SupervisorState.FAILED for entry in journal_entries)
+    historical_error = any(entry.error_category is not None for entry in journal_entries)
+    warn(historical_failed or historical_error, WarningCode.HISTORICAL_FAILURE,
+         Severity.CRITICAL if historical_failed else Severity.WARNING)
+    warn(snapshot is not None and snapshot.shutdown is ShutdownStatus.UNKNOWN,
+         WarningCode.SHUTDOWN_UNCERTAIN, Severity.WARNING)
+    warn(newer_evidence, WarningCode.EVIDENCE_NEWER_THAN_SNAPSHOT, Severity.WARNING)
     severity_order = {Severity.INFO: 0, Severity.WARNING: 1, Severity.CRITICAL: 2}
     severity = max((warning.severity for warning in warnings), key=severity_order.__getitem__, default=Severity.INFO)
     runtime_health = (RuntimeHealthCategory.UNKNOWN if runtime is None else

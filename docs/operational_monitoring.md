@@ -51,8 +51,9 @@ CLI wiring, background worker, timer, polling, retry, acquisition callback,
 automatic recovery or persistence is added. Calling the monitor does not create
 or start an EngineSupervisor. It does not open files, connect to SQLite, access
 ledgers, load the MT5 SDK, connect to a broker or advance a checkpoint. Journal
-type validation is resolved lazily from the existing journal module when needed;
-this does not construct or open a journal. Default observation leaves SQLite
+type validation uses only the already-loaded journal module that defined the
+supplied evidence. It never imports that module during aggregation; missing
+contract identity fails closed without filesystem access. Default observation leaves SQLite
 and MetaTrader5 unloaded.
 
 Reports and nested warnings are frozen, slotted dataclasses. Warnings are a
@@ -82,7 +83,7 @@ broker/account identity.
 | `broker_account_verified` | Always null; these inputs cannot establish broker/account verification |
 | `checkpoint`, `checkpoint_advanced` | Existing snapshot evidence, or null; never approval inferred from events |
 | `historical_run_id`, `historical_state`, `historical_sequence`, `historical_event_id`, `historical_timestamp` | Last event in the supplied page, or null; it may concern a different run |
-| `warnings` | Ordered list of objects with `code` and `severity`; at most 11 fixed rules |
+| `warnings` | Ordered list of objects with `code` and `severity`; at most 15 fixed rules |
 | `severity` | Maximum warning severity; INFO when no warning rule applies |
 
 Runtime CREATED maps to IDLE, RUNNING to ACTIVE and missing runtime state to
@@ -107,10 +108,17 @@ not a readiness gate.
 | RECONCILIATION_UNKNOWN | Reconciliation neither APPROVED nor REJECTED, or missing | INFO |
 | RECONCILIATION_REJECTED | Explicit reconciliation REJECTED | WARNING |
 | RECOVERY_FAILED | Explicit recovery FAILED | WARNING |
+| OBSERVED_ERROR | Snapshot retains a bounded error category | WARNING |
+| HISTORICAL_FAILURE | Any supplied event is FAILED; otherwise any supplied event retains an error | CRITICAL for FAILED; WARNING for error alone |
+| SHUTDOWN_UNCERTAIN | Explicit shutdown UNKNOWN | WARNING |
+| EVIDENCE_NEWER_THAN_SNAPSHOT | Same-run records extend beyond a non-failed snapshot's confirmed prefix | WARNING |
 
 An INFO report can contain unknown reconciliation. RUNNING, ACTIVE, a confirmed
 journal prefix and an absence of warnings do not establish trading readiness.
 A persisted RUNNING event remains historical even with a recent timestamp.
+HISTORICAL_FAILURE refers to supplied past evidence, possibly from another run;
+it does not change the live state or establish a current failure. A later healthy
+event does not erase an earlier supplied failure warning.
 A caller-supplied snapshot also provides no independent freshness or process
 liveness guarantee. The monitor does not measure age or select a current run.
 
@@ -119,7 +127,8 @@ liveness guarantee. The monitor does not measure age or select a current run.
 All input models and enum fields require their exact established types. Time
 values must be exact datetime objects using `timezone.utc`, no later than the
 caller-supplied observation time. Callers must account for wall-clock skew when
-selecting that observation time. Unsupported monitoring/event schema versions,
+selecting that observation time. STOPPED requires explicitly CONFIRMED shutdown,
+matching the Supervisor terminal-state contract. Unsupported monitoring/event schema versions,
 raw strings in enum fields, arbitrary metadata and malformed types are rejected.
 Invalid evidence raises a fixed, sanitized ValueError without echoing input.
 
@@ -139,6 +148,19 @@ unfiltered page, because filtered pages can omit intermediate transitions.
 Timestamps may move backwards between events. The last included event is
 historical page evidence, not necessarily the latest record in the database.
 The monitor cannot discover omitted pages or validate the database itself.
+
+A42 additionally checks that each run's included state/sequence positions fit
+at least one path through the existing single-use Supervisor lifecycle. This
+checks compatibility only: it does not synthesize or confirm omitted records.
+When a live journal run ID matches, its confirmed boundary must fit the snapshot
+state and supplied records. Error categories at the same observed lifecycle
+boundary must also agree. With no persistence failure, compatible later events
+are retained as historical and explicitly warn that the snapshot is older; the
+confirmed sequence remains unchanged. Contradictory same-run observations are
+rejected. With a first persistence failure, only that first unconfirmed event may
+exist as an ambiguous commit; later records for that same run are rejected.
+Other run IDs are never used to validate or promote the live confirmation prefix.
+Zero confirmed events without failure is compatible only with initial CREATED.
 
 These are validated caller observations, not authenticated evidence. Report
 objects should be obtained through `observe()`. No secret, path, account ID,
