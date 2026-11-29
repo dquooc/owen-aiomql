@@ -606,3 +606,10 @@ credentials, or paths. The history is process-local and is discarded with
 the supervisor.
 
 For persistent A26 lifecycle evidence, see the [A31 operational event journal](operational_journal.md).
+
+## A41 operational monitoring
+
+The optional [operational monitoring API](operational_monitoring.md) aggregates
+explicit supervisor snapshots and already-read journal events into immutable,
+sanitized JSON-compatible reports. It performs no acquisition or background work
+and does not participate in startup, readiness or recovery decisions.
