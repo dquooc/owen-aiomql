@@ -1,10 +1,11 @@
 """Dedicated, append-only SQLite storage for Supervisor lifecycle evidence."""
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
+import os
 import sqlite3
 from stat import S_ISREG
 from uuid import UUID
@@ -94,6 +95,17 @@ class JournalRetention:
     stored: int
 
 
+@dataclass(frozen=True, slots=True)
+class JournalSummary:
+    schema_version: int
+    capacity: int
+    stored: int
+    distinct_runs: int
+    latest: JournalEntry | None
+    incomplete_runs: int
+    failed_runs: int
+
+
 def _integer(value, minimum, maximum, name):
     if type(value) is not int or not minimum <= value <= maximum:
         raise ValueError(f'{name} must be an integer between {minimum} and {maximum}')
@@ -147,7 +159,7 @@ def _path(value):
         raise JournalError(JournalErrorCode.UNAVAILABLE) from None
 
 
-def _verify_header(path):
+def _verify_header(path, *, rollback_only=False):
     try:
         info = path.lstat()
         if (not S_ISREG(info.st_mode) or info.st_nlink != 1
@@ -159,6 +171,8 @@ def _verify_header(path):
         raise JournalError(JournalErrorCode.UNAVAILABLE) from None
     if len(header) != 100 or not header.startswith(b'SQLite format 3\x00'):
         raise JournalError(JournalErrorCode.CORRUPT)
+    if rollback_only and header[18:20] != b'\x01\x01':
+        raise JournalError(JournalErrorCode.INCOMPATIBLE)
     if (int.from_bytes(header[68:72], 'big') != _APPLICATION_ID
             or int.from_bytes(header[60:64], 'big') != SCHEMA_VERSION):
         raise JournalError(JournalErrorCode.INCOMPATIBLE)
@@ -178,15 +192,66 @@ def _sqlite_error(error):
 
 
 @contextmanager
-def _connect(path, *, writable=False):
+def _read_guard(path):
+    """Hold Windows input/ancestor handles until SQLite has closed its reader."""
+    handles = []
+    close = None
+    try:
+        if os.name == 'nt':
+            from ctypes import WinDLL, Structure, byref, get_last_error, sizeof
+            from ctypes import wintypes
+
+            kernel = WinDLL('kernel32', use_last_error=True)
+            create = kernel.CreateFileW
+            create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                               wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+            create.restype = wintypes.HANDLE
+            close = kernel.CloseHandle
+            close.argtypes = (wintypes.HANDLE,)
+            close.restype = wintypes.BOOL
+            info = kernel.GetFileInformationByHandleEx
+            info.argtypes = (wintypes.HANDLE, wintypes.INT, wintypes.LPVOID, wintypes.DWORD)
+            info.restype = wintypes.BOOL
+
+            class AttributeTag(Structure):
+                _fields_ = [('attributes', wintypes.DWORD), ('tag', wintypes.DWORD)]
+
+            # Pin root-to-leaf directory entries against rename/reparse replacement.
+            for item in (*reversed(path.parents), path):
+                directory = item != path
+                access = 0x80 if directory else 0x80000000  # attributes / GENERIC_READ
+                sharing = 0x3 if directory else 0x1  # final file denies write and delete
+                handle = create(str(item), access, sharing, None, 3, 0x02200000, None)
+                if handle == wintypes.HANDLE(-1).value:
+                    code = JournalErrorCode.LOCKED if get_last_error() in (32, 33) else JournalErrorCode.UNAVAILABLE
+                    raise JournalError(code)
+                handles.append(handle)
+                tag = AttributeTag()
+                if not info(handle, 9, byref(tag), sizeof(tag)):
+                    raise JournalError(JournalErrorCode.UNAVAILABLE)
+                if tag.attributes & 0x400 or bool(tag.attributes & 0x10) != directory:
+                    raise JournalError(JournalErrorCode.UNAVAILABLE)
+        _verify_header(path, rollback_only=True)
+        yield
+    finally:
+        for handle in reversed(handles):
+            close(handle)
+
+
+@contextmanager
+def _connect(path, *, writable=False, guard=True):
     mode = 'rw' if writable else 'ro'
     try:
-        with closing(sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True, timeout=_BUSY_SECONDS,
-                                     isolation_level=None)) as db:
-            db.execute('PRAGMA trusted_schema = OFF')
-            if writable:
-                db.execute('PRAGMA synchronous = FULL')
-            yield db
+        with _read_guard(path) if not writable and guard else nullcontext():
+            with closing(sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True, timeout=_BUSY_SECONDS,
+                                         isolation_level=None)) as db:
+                db.execute('PRAGMA trusted_schema = OFF')
+                if writable:
+                    db.execute('PRAGMA synchronous = FULL')
+                else:
+                    db.execute('PRAGMA temp_store = MEMORY')
+                    db.execute('PRAGMA query_only = ON')
+                yield db
     except sqlite3.Error as error:
         raise JournalError(_sqlite_error(error)) from None
 
@@ -213,7 +278,7 @@ class OperationalJournal:
         self._path = _path(path)
         self._read_only = read_only
         _verify_header(self._path)
-        with _connect(self._path) as db:
+        with _connect(self._path, guard=read_only) as db:
             _validate_schema(db)
 
     @classmethod
@@ -282,15 +347,20 @@ class OperationalJournal:
         sequence = _integer(after_sequence, 0, _MAX_ID, 'after_sequence')
         return self._read('run_id = ? AND sequence > ?', (_run(run_id), sequence), 'sequence', limit, kind)
 
-    def latest(self, *, limit: int, kind: str | None = None) -> tuple[JournalEntry, ...]:
-        return self._read('event_id > ?', (0,), 'event_id DESC', limit, kind)
+    def latest(self, *, limit: int, kind: str | None = None,
+               run_id: UUID | None = None) -> tuple[JournalEntry, ...]:
+        return self._read('event_id > ?', (0,), 'event_id DESC', limit, kind, run_id)
 
-    def after(self, event_id: int, *, limit: int, kind: str | None = None) -> tuple[JournalEntry, ...]:
+    def after(self, event_id: int, *, limit: int, kind: str | None = None,
+              run_id: UUID | None = None) -> tuple[JournalEntry, ...]:
         cursor = _integer(event_id, 0, _MAX_ID, 'event_id')
-        return self._read('event_id > ?', (cursor,), 'event_id', limit, kind)
+        return self._read('event_id > ?', (cursor,), 'event_id', limit, kind, run_id)
 
-    def _read(self, where, args, order, limit, kind):
+    def _read(self, where, args, order, limit, kind, run_id=None):
         _integer(limit, 1, MAX_QUERY_LIMIT, 'limit')
+        if run_id is not None:
+            where += ' AND run_id = ?'
+            args = (*args, _run(run_id))
         if kind is not None:
             if type(kind) is not str or kind not in _KINDS:
                 raise ValueError('unknown event kind')
@@ -311,3 +381,22 @@ class OperationalJournal:
             capacity = _validate_schema(db)
             stored, = db.execute('SELECT COUNT(*) FROM journal_events').fetchone()
             return JournalRetention(capacity, stored)
+
+    def summary(self) -> JournalSummary:
+        """Aggregate persisted evidence in one read-only snapshot; no live status."""
+        _verify_header(self._path)
+        with _connect(self._path) as db:
+            db.execute('BEGIN')
+            capacity = _validate_schema(db)
+            stored, runs = db.execute(
+                'SELECT COUNT(*), COUNT(DISTINCT run_id) FROM journal_events').fetchone()
+            latest = db.execute(
+                f'SELECT {_COLUMNS} FROM journal_events ORDER BY event_id DESC LIMIT 1').fetchone()
+            incomplete, failed = db.execute("""
+                SELECT COALESCE(SUM(supervisor_state NOT IN ('STOPPED', 'FAILED')), 0),
+                       COALESCE(SUM(supervisor_state = 'FAILED'), 0)
+                FROM journal_events
+                WHERE event_id IN (SELECT MAX(event_id) FROM journal_events GROUP BY run_id)
+            """).fetchone()
+            return JournalSummary(SCHEMA_VERSION, capacity, stored, runs,
+                                  None if latest is None else _entry(latest), incomplete, failed)
