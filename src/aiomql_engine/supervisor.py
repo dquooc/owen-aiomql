@@ -146,6 +146,7 @@ class EngineSupervisor:
                           else RecoveryStatus.NOT_REQUESTED)
         self._events: list[SupervisorEvent] = []
         self._journal = journal
+        self._journal_interruption: BaseException | None = None
         self._journal_health: SupervisorJournalHealth | None = None
         if journal is not None:
             from uuid import uuid4
@@ -156,6 +157,7 @@ class EngineSupervisor:
                 raise TypeError('journal must be an OperationalJournal')
             self._journal_health = SupervisorJournalHealth(uuid4())
         self._record_event('SUPERVISOR_CREATED')
+        self._check_journal_interruption()
 
     def _record_event(self, kind: str) -> None:
         event = SupervisorEvent(kind, datetime.now(timezone.utc), self._state, self._error)
@@ -176,8 +178,15 @@ class EngineSupervisor:
             else:
                 failure = JournalErrorCode.STORAGE if isinstance(error, Exception) else JournalErrorCode.INTERRUPTED
             self._journal_health = replace(health, failed_sequence=sequence, failure=failure)
+            if not isinstance(error, Exception):
+                self._journal_interruption = error
         else:
             self._journal_health = replace(health, durable_through=sequence)
+
+    def _check_journal_interruption(self) -> None:
+        error, self._journal_interruption = self._journal_interruption, None
+        if error is not None:
+            _raise_sanitized(error, RuntimeErrorCategory.CANCELLED)
 
     def _transition(self, state: SupervisorState) -> None:
         # All transitions after construction are serialized by _lock.
@@ -260,6 +269,7 @@ class EngineSupervisor:
 
         runtime = None
         try:
+            self._check_journal_interruption()
             runtime = compose_runtime(self._config, session_factory=self._session_factory,
                                       repository_factory=self._repository_factory, recovery_clock=self._recovery_clock)
             with self._lock:
@@ -267,21 +277,26 @@ class EngineSupervisor:
             status = await runtime.run_async()
             # A synchronous native open may have delayed an asyncio cancellation.
             await asyncio.sleep(0)
+            with self._lock:
+                self._recovery = runtime.recovery_status
+                if status == 0:
+                    self._transition(SupervisorState.RUNNING)
+                else:
+                    self._error = _recovery_error(runtime)
+                    self._transition(SupervisorState.DEGRADED)
+                if self._journal_interruption is not None:
+                    # Reserve cleanup before another thread can request shutdown.
+                    self._begin_shutdown()
+                    self._check_journal_interruption()
+                if status == 0:
+                    self._succeeded(SupervisorOperation.START)
+                self._owner_thread = None
+                stop_requested = self._shutdown is ShutdownStatus.REQUESTED
+                if stop_requested:
+                    self._begin_shutdown()
         except BaseException as error:
             self._fail_start(runtime, error)
 
-        with self._lock:
-            self._recovery = runtime.recovery_status
-            if status == 0:
-                self._succeeded(SupervisorOperation.START)
-                self._transition(SupervisorState.RUNNING)
-            else:
-                self._error = _recovery_error(runtime)
-                self._transition(SupervisorState.DEGRADED)
-            self._owner_thread = None
-            stop_requested = self._shutdown is ShutdownStatus.REQUESTED
-            if stop_requested:
-                self._begin_shutdown()
         if stop_requested:
             self._stop()
         return status
@@ -300,9 +315,11 @@ class EngineSupervisor:
         category = _error_category(error, fallback)
         with self._lock:
             self._error = category
-            self._shutdown = _shutdown_status(confirmed)
             if runtime is not None:
                 self._recovery = runtime.recovery_status
+            if self._state in (SupervisorState.RUNNING, SupervisorState.DEGRADED):
+                self._begin_shutdown()
+            self._shutdown = _shutdown_status(confirmed)
             self._terminate(SupervisorState.FAILED)
         _raise_sanitized(error, category)
 

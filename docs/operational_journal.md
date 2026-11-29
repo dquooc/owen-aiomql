@@ -104,7 +104,13 @@ Cursors remain scoped to their original file.
 ## Failure handling and recovery
 
 The first journal write failure stops persistence for that supervisor
-instance. Health reports the last confirmed durable sequence, the first
+instance. A keyboard interrupt or task cancellation during creation or start
+propagates through the startup cleanup boundary. An interrupted STARTING write
+prevents runtime composition and SDK initialization. An interruption while
+persisting RUNNING or DEGRADED closes the runtime before propagating. During
+shutdown or failure reporting, persistence interruptions remain visible in
+journal health while cleanup completes and the original runtime error is
+preserved. Health reports the last confirmed durable sequence, the first
 unconfirmed sequence, and a bounded failure category. In-memory events,
 runtime results, and SDK cleanup continue independently. Check the journal
 health before treating a successful runtime operation as durable evidence.
