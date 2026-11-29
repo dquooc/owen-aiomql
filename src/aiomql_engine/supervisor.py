@@ -1,12 +1,12 @@
 """Explicit, single-use supervision of the offline/read-only engine."""
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import StrEnum
 import sys
 from threading import Event, Lock, get_ident
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 from .config import EngineConfig
 from .entrypoint import compose_runtime
@@ -14,6 +14,11 @@ from .execution import EngineRuntime
 from .mt5_readonly import MT5ReadOnlySession, ReadOnlySessionError, SessionFactory
 from .recovery import RecoveryStatus
 from .runtime_status import ReconciliationState, RuntimeErrorCategory, RuntimeState
+
+if TYPE_CHECKING:
+    from uuid import UUID
+
+    from .journal import JournalErrorCode, OperationalJournal
 
 
 class SupervisorState(StrEnum):
@@ -88,6 +93,15 @@ class SupervisorEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class SupervisorJournalHealth:
+    '''Last confirmed persistence, independent of lifecycle and recovery status.'''
+    run_id: 'UUID'
+    durable_through: int = 0
+    failed_sequence: int | None = None
+    failure: 'JournalErrorCode | None' = None
+
+
+@dataclass(frozen=True, slots=True)
 class SupervisorHealth:
     """Last observed runtime facts. Reading this never polls MT5 or SQLite."""
 
@@ -105,13 +119,14 @@ class SupervisorHealth:
     shutdown: ShutdownStatus
     last_successful_operation: SupervisorOperation | None
     last_successful_operation_at: datetime | None
+    journal: SupervisorJournalHealth | None = None
 
 
 class EngineSupervisor:
     """Own one runtime. The start caller executes all explicitly enabled work."""
 
     def __init__(self, config: EngineConfig | None = None, *, session_factory: SessionFactory | None = None,
-                 repository_factory=None, recovery_clock=None):
+                 repository_factory=None, recovery_clock=None, journal: 'OperationalJournal | None' = None):
         if config is not None and not isinstance(config, EngineConfig):
             raise TypeError('config must be an EngineConfig')
         self._config = EngineConfig() if config is None else config
@@ -129,15 +144,56 @@ class EngineSupervisor:
         self._last_operation_at: datetime | None = None
         self._recovery = (RecoveryStatus.REQUESTED if self._config.recovery_enabled
                           else RecoveryStatus.NOT_REQUESTED)
-        self._events = [SupervisorEvent('SUPERVISOR_CREATED', datetime.now(timezone.utc), self._state, None)]
+        self._events: list[SupervisorEvent] = []
+        self._journal = journal
+        self._journal_interruption: BaseException | None = None
+        self._journal_health: SupervisorJournalHealth | None = None
+        if journal is not None:
+            from uuid import uuid4
+
+            from .journal import OperationalJournal
+
+            if not isinstance(journal, OperationalJournal):
+                raise TypeError('journal must be an OperationalJournal')
+            self._journal_health = SupervisorJournalHealth(uuid4())
+        self._record_event('SUPERVISOR_CREATED')
+        self._check_journal_interruption()
+
+    def _record_event(self, kind: str) -> None:
+        event = SupervisorEvent(kind, datetime.now(timezone.utc), self._state, self._error)
+        self._events.append(event)
+        health = self._journal_health
+        if health is None or health.failed_sequence is not None:
+            return
+
+        from .journal import JournalError, JournalErrorCode
+
+        sequence = len(self._events)
+        try:
+            self._journal.append(run_id=health.run_id, sequence=sequence, event=event)
+        except BaseException as error:
+            # Journal failures must not strand STOPPING or mask actual SDK cleanup.
+            if isinstance(error, JournalError) and isinstance(error.code, JournalErrorCode):
+                failure = error.code
+            else:
+                failure = JournalErrorCode.STORAGE if isinstance(error, Exception) else JournalErrorCode.INTERRUPTED
+            self._journal_health = replace(health, failed_sequence=sequence, failure=failure)
+            if not isinstance(error, Exception):
+                self._journal_interruption = error
+        else:
+            self._journal_health = replace(health, durable_through=sequence)
+
+    def _check_journal_interruption(self) -> None:
+        error, self._journal_interruption = self._journal_interruption, None
+        if error is not None:
+            _raise_sanitized(error, RuntimeErrorCategory.CANCELLED)
 
     def _transition(self, state: SupervisorState) -> None:
         # All transitions after construction are serialized by _lock.
         if state not in _TRANSITIONS[self._state]:
             raise SupervisorLifecycleError('Illegal engine supervisor state transition.')
         self._state = state
-        self._events.append(SupervisorEvent(
-            f'ENGINE_{state.value}', datetime.now(timezone.utc), state, self._error))
+        self._record_event(f'ENGINE_{state.value}')
 
     def _succeeded(self, operation: SupervisorOperation) -> None:
         self._last_operation = operation
@@ -192,6 +248,7 @@ class EngineSupervisor:
                 shutdown=shutdown,
                 last_successful_operation=self._last_operation,
                 last_successful_operation_at=self._last_operation_at,
+                journal=self._journal_health,
             )
 
     def start(self) -> int:
@@ -212,6 +269,7 @@ class EngineSupervisor:
 
         runtime = None
         try:
+            self._check_journal_interruption()
             runtime = compose_runtime(self._config, session_factory=self._session_factory,
                                       repository_factory=self._repository_factory, recovery_clock=self._recovery_clock)
             with self._lock:
@@ -219,21 +277,26 @@ class EngineSupervisor:
             status = await runtime.run_async()
             # A synchronous native open may have delayed an asyncio cancellation.
             await asyncio.sleep(0)
+            with self._lock:
+                self._recovery = runtime.recovery_status
+                if status == 0:
+                    self._transition(SupervisorState.RUNNING)
+                else:
+                    self._error = _recovery_error(runtime)
+                    self._transition(SupervisorState.DEGRADED)
+                if self._journal_interruption is not None:
+                    # Reserve cleanup before another thread can request shutdown.
+                    self._begin_shutdown()
+                    self._check_journal_interruption()
+                if status == 0:
+                    self._succeeded(SupervisorOperation.START)
+                self._owner_thread = None
+                stop_requested = self._shutdown is ShutdownStatus.REQUESTED
+                if stop_requested:
+                    self._begin_shutdown()
         except BaseException as error:
             self._fail_start(runtime, error)
 
-        with self._lock:
-            self._recovery = runtime.recovery_status
-            if status == 0:
-                self._succeeded(SupervisorOperation.START)
-                self._transition(SupervisorState.RUNNING)
-            else:
-                self._error = _recovery_error(runtime)
-                self._transition(SupervisorState.DEGRADED)
-            self._owner_thread = None
-            stop_requested = self._shutdown is ShutdownStatus.REQUESTED
-            if stop_requested:
-                self._begin_shutdown()
         if stop_requested:
             self._stop()
         return status
@@ -252,9 +315,11 @@ class EngineSupervisor:
         category = _error_category(error, fallback)
         with self._lock:
             self._error = category
-            self._shutdown = _shutdown_status(confirmed)
             if runtime is not None:
                 self._recovery = runtime.recovery_status
+            if self._state in (SupervisorState.RUNNING, SupervisorState.DEGRADED):
+                self._begin_shutdown()
+            self._shutdown = _shutdown_status(confirmed)
             self._terminate(SupervisorState.FAILED)
         _raise_sanitized(error, category)
 

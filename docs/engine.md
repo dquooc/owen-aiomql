@@ -604,3 +604,5 @@ timestamps and bounded metadata. Events include only kind, state, and a
 fixed error category. They contain no account identity, raw SDK diagnostics,
 credentials, or paths. The history is process-local and is discarded with
 the supervisor.
+
+For persistent A26 lifecycle evidence, see the [A31 operational event journal](operational_journal.md).
