@@ -177,3 +177,7 @@ subprocess audit/profile hooks verify no SQLite connection, file/network access,
 SDK import, supervisor/ledger construction, clock read or background task during
 aggregation. Existing supervisor, journal, diagnostics and lifecycle regression
 remain separate checks of the unchanged acquisition and storage implementations.
+
+For operator-only labels and bounded alerts over these existing reports, see the
+[A46 readiness and alert policy](readiness_policy.md). Schema-v1 evidence cannot
+produce READY; no assessment authorizes broker, recovery or checkpoint actions.
