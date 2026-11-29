@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 from stat import S_ISREG
@@ -105,12 +106,34 @@ def _human(data):
     ))
 
 
+def _selected_path(value):
+    path = Path(value).absolute()
+    resolved = path.resolve(strict=True)
+    if path != resolved and os.name == 'nt':
+        from ctypes import WinDLL, create_unicode_buffer
+        from ctypes import wintypes
+
+        expand = WinDLL('kernel32', use_last_error=True).GetLongPathNameW
+        expand.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+        expand.restype = wintypes.DWORD
+        buffer = create_unicode_buffer(32768)
+        size = expand(str(path), buffer, len(buffer))
+        if not 0 < size < len(buffer):
+            raise JournalError(JournalErrorCode.UNAVAILABLE)
+        # Expand only Windows short-name spelling; reparse redirection must
+        # still differ from the resolved path and be rejected.
+        path = Path(buffer.value)
+    if path != resolved:
+        raise JournalError(JournalErrorCode.UNAVAILABLE)
+    return resolved
+
+
 def main(argv=None) -> int:
     args = sys.argv[1:] if argv is None else list(argv)
     use_json = '--json' in args
     try:
         options = _parser().parse_args(args)
-        path = Path(options.journal).absolute()
+        path = _selected_path(options.journal)
         # Reject redirected parent directories as well as final-file aliases.
         info = path.stat()
         if not S_ISREG(info.st_mode) or info.st_nlink != 1 or path.resolve(strict=True) != path:
