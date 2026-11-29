@@ -34,8 +34,10 @@ also produce BLOCKED without asserting a critical failure. Known degradation,
 persistence failure, unconfirmed append, rejected reconciliation, failed recovery
 or retained error produces DEGRADED. Otherwise the assessment is UNKNOWN.
 Missing or stale evidence and unresolved recovery produce explicit alerts.
-Known adverse evidence takes precedence over missing information; neither
-BLOCKED nor DEGRADED proves a current live process state.
+Critical or known inactive evidence takes precedence over missing information.
+Without a live observation, noncritical historical warnings remain visible but
+the classification is UNKNOWN. With a live observation, known noncritical
+adverse evidence produces DEGRADED. Neither label proves current liveness.
 
 READY is reserved and intentionally unreachable for every supported schema-v1
 report and policy. No supported input supplies independently verified operational
@@ -75,7 +77,8 @@ assert payload['actions_authorized'] is False
 objects. Alert collections are tuples. Their constructors validate types; alert
 codes have fixed evidence categories and supported severities. Assessments reject
 READY, duplicated/unsorted alerts, inconsistent age/severity/classification and
-arbitrary metadata. Serialization revalidates the output contract and returns
+arbitrary metadata. Presence and freshness fields must agree with their missing,
+stale and tolerated-future alerts. Serialization revalidates the output contract and returns
 fresh containers. Supplied MonitoringReport objects must have exact schema-v1
 field types and consistent lifecycle, durability, boolean and warning evidence.
 Invalid evidence or policy raises a fixed sanitized ValueError. No caller values
@@ -87,15 +90,17 @@ are echoed. Unknown keyword arguments are unsupported; there is no metadata seam
 | --- | --- | --- |
 | 1 | Any CRITICAL alert: supplied Supervisor/runtime FAILED, historical FAILED, or unconfirmed shutdown | BLOCKED |
 | 2 | Supplied Supervisor or runtime STOPPING/STOPPED | BLOCKED, normally WARNING rather than a claim of critical failure |
-| 3 | DEGRADED lifecycle, journal failure, first unconfirmed append, failed recovery, rejected reconciliation, retained error or historical error | DEGRADED |
-| 4 | Everything else: missing live/runtime evidence, startup incomplete, unknown shutdown/reconciliation, unresolved recovery, fresh but unverified, stale or tolerated future time | UNKNOWN |
+| 3 | Missing live observation, with no independently blocking evidence | UNKNOWN, with historical warnings retained |
+| 4 | With live observation: DEGRADED lifecycle, journal failure, first unconfirmed append, failed recovery, rejected reconciliation, retained error or historical error | DEGRADED |
+| 5 | Everything else: missing live/runtime evidence, startup incomplete, unknown shutdown/reconciliation, unresolved recovery, fresh but unverified, stale or tolerated future time | UNKNOWN |
 | Reserved | Independently verified operational readiness unsupported by v1 | READY is unreachable |
 
 The rules classify evidence, not a current Engine or broker. Historical FAILED
 can block this assessment while current liveness stays unknown. Staleness and
 unknown alerts remain present even when a known adverse fact takes precedence.
 A stale failed observation remains BLOCKED with STALE freshness; a stale report
-without known adverse facts is UNKNOWN. Disabled journaling is informational,
+without independently blocking evidence and without live observation is UNKNOWN.
+Noncritical historical warnings do not establish a degraded current observation. Disabled journaling is informational,
 not a storage failure. Confirmed journal writes are not recovery approval.
 NOT_REQUESTED recovery is distinguished from REQUESTED/PENDING_RECONCILIATION;
 the latter emit RECOVERY_UNCERTAIN. No report proves broker-account verification.
@@ -222,3 +227,21 @@ compatibility (2) tests passed; diagnostics had 23 passes and 1 symlink skip.
 Focused counts overlap the full suite. The API smoke output matches the JSON
 example exactly; default offline CLI and source whitespace checks passed.
 No native acceptance or release rebuild is claimed.
+
+## A47 review corrections
+
+A47 requires missing live evidence to remain UNKNOWN unless independently
+BLOCKED. Noncritical historical warnings remain intact and keep WARNING severity;
+historical FAILED still blocks with CRITICAL severity. Assessment construction
+and serialization now reject disagreement between live_observation_present and
+LIVE_STATUS_UNKNOWN, between STALE and OBSERVATION_STALE, and between
+FUTURE_TOLERATED and OBSERVATION_IN_FUTURE. Schema-v1 keys, alert vocabulary,
+authorization properties, temporal thresholds and existing resource boundaries
+are unchanged. Detailed findings and regression evidence are recorded in
+[A47 readiness safety review](A47_READINESS_REVIEW.md).
+
+The A47 review also records a nonblocking P2 normalization edge for a UUID
+created by bypassing its constructor: it is rejected with AttributeError rather
+than ValueError. Ordinary UUID inputs and permission/resource guarantees are
+unaffected. This P2 is documented without a production change under the
+P0/P1-only correction scope.

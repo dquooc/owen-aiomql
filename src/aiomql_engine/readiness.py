@@ -136,6 +136,10 @@ class ReadinessAssessment:
             _require(type(alert) is ReadinessAlert)
             ReadinessAlert.__post_init__(alert)
         codes = [alert.code for alert in self.alerts]
+        _require(self.live_observation_present is (AlertCode.LIVE_STATUS_UNKNOWN not in codes))
+        _require((self.evidence_freshness is EvidenceFreshness.STALE) == (AlertCode.OBSERVATION_STALE in codes))
+        _require((self.evidence_freshness is EvidenceFreshness.FUTURE_TOLERATED)
+                 == (AlertCode.OBSERVATION_IN_FUTURE in codes))
         _require(len(set(codes)) == len(codes)
                  and self.alerts == tuple(sorted(self.alerts, key=lambda alert: (_RANK[alert.severity], alert.code.value))))
         _require(any(alert.code is AlertCode.UNSUPPORTED_READY_EVIDENCE
@@ -359,6 +363,8 @@ def _classify(alerts):
                    for alert in alerts)
     if blocked:
         return ReadinessState.BLOCKED
+    if any(alert.code is AlertCode.LIVE_STATUS_UNKNOWN for alert in alerts):
+        return ReadinessState.UNKNOWN
     return ReadinessState.DEGRADED if degraded else ReadinessState.UNKNOWN
 
 
