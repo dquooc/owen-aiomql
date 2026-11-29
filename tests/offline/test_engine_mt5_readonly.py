@@ -142,6 +142,23 @@ class EngineMT5ReadOnlyTests(unittest.TestCase):
         self.assertEqual(self.sdk.events.count(('initialize', 10000)), 2)
         self.assertEqual(self.sdk.events.count('shutdown'), 2)
 
+    def test_exact_true_shutdown_releases_ownership_once_for_each_session(self):
+        original_shutdown = self.sdk.shutdown
+
+        def confirmed_shutdown():
+            original_shutdown()
+            return True
+
+        self.sdk.shutdown = confirmed_shutdown
+        for _ in range(2):
+            session = self.session()
+            session.open()
+            session.shutdown()
+            session.shutdown()
+
+        self.assertEqual(self.sdk.events.count(('initialize', 10000)), 2)
+        self.assertEqual(self.sdk.events.count('shutdown'), 2)
+
     def test_session_construction_is_lazy_and_open_shutdown_are_once(self):
         session = self.session()
         self.assertEqual((self.loads, self.sdk.events), (0, []))
@@ -245,8 +262,12 @@ sdk = SimpleNamespace(
     history_deals_get=Mock(return_value=()),
     shutdown=Mock(),
 )
-if case == 'status':
+if case == 'false':
     sdk.shutdown.return_value = False
+elif case == 'unexpected-int':
+    sdk.shutdown.return_value = 1
+elif case == 'unexpected-string':
+    sdk.shutdown.return_value = 'success'
 elif case in ('interrupt', 'cancellation'):
     sdk.shutdown.side_effect = KeyboardInterrupt(sentinel)
 else:
@@ -317,8 +338,13 @@ for _ in range(2):
     def test_poison_after_raised_shutdown(self):
         self._assert_poison_failure('shutdown')
 
+    def test_poison_after_false_shutdown(self):
+        self._assert_poison_failure('false')
+
     def test_poison_after_unexpected_shutdown_status(self):
-        self._assert_poison_failure('status')
+        for case in ('unexpected-int', 'unexpected-string'):
+            with self.subTest(case=case):
+                self._assert_poison_failure(case)
 
     def test_poison_after_interrupted_shutdown(self):
         self._assert_poison_failure('interrupt')

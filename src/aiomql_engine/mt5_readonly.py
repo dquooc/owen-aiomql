@@ -236,8 +236,8 @@ class MT5ReadOnlySession:
                     raise KeyboardInterrupt() from None
                 except asyncio.CancelledError:
                     raise asyncio.CancelledError() from None
-                # MetaTrader5 documents None as the successful return value.
-                if result is not None:
+                # The SDK documents None; the pinned Windows SDK also returns True.
+                if result is not None and result is not True:
                     raise ReadOnlySessionError('MT5 shutdown returned an unconfirmed status')
             _SDK_OWNER.release()
             self.__owns_sdk = False
