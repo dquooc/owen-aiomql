@@ -6,16 +6,14 @@ from datetime import timedelta, timezone
 from unittest.mock import AsyncMock, Mock, patch
 import unittest
 
-import test_deal_ingestion as ingestion_fixtures
+from ledger_fixtures import LedgerFixture
 from test_deal_ingestion import FakeSource
 from test_deal_normalizer import ledger, raw_deal, SDKDeal
 
 
 class IngestionEvidenceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        fixture = ingestion_fixtures.DealIngestionTests()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+        fixture = LedgerFixture(self)
         self.repo, self.account = fixture.repo, fixture.account
         self.start = fixture.start.replace(microsecond=123456)
         self.end = fixture.end.replace(microsecond=654321)

@@ -10,16 +10,13 @@ from unittest.mock import patch
 import unittest
 from uuid import UUID
 
-import test_conditional_recovery as fixtures
+from ledger_fixtures import ConditionalRecoveryFixture
 from test_deal_normalizer import ledger, raw_deal
 
 
 class RecoveryHardeningTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        fixture = fixtures.ConditionalRecoveryTests()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
-        self.fixture = fixture
+        fixture = ConditionalRecoveryFixture(self)
         self.repo, self.account = fixture.repo, fixture.account
         self.start, self.end, self.clock = fixture.start, fixture.end, fixture.clock
         self.coordinator = fixture.coordinator
