@@ -58,6 +58,31 @@ mark can establish state at a later proposal; a prior settlement mark is never r
 implicitly. Currency, units and fixed monetary metadata must agree with the scope.
 Missing conversion/loss data reaches the accepted A63 rejection without substitution.
 
+For account state supported by prior accepted fills, `account.observed_at` is a
+conservative knowledge cutoff for that derived state. It must be at/after every
+processed fill's declared A65 window end (which bounds execution and evidence
+availability), including fills that left the account flat. If equity needs a usable
+mark, observation must also be at/after that mark's `available_at`, not just its
+`observed_at`. The lower bound is the latest of these actual supporting timestamps.
+An older observation with a later publication still cannot claim that derived state.
+
+`account.observed_at <= account_available_at <= proposed_at` remains required, so
+account publication cannot precede supporting evidence either. Equality at the
+knowledge boundary is valid; `valid_until` never moves that boundary backward.
+Mark observation, mark availability, account observation and account publication
+remain distinct timestamps and are preserved unchanged. Unavailable/future marks
+still yield unvalued state and cannot substantiate an earlier risk assessment.
+
+An independently supplied initial account with no processed fills needs no invented
+run-start/first-trade observation floor; its existing A63 validity and A67 equity/
+exposure checks still apply. Unused marks on a flat initial account add no support
+requirement. This correction checks internal timing assertions only. There is no
+separate account-assembly timestamp or authenticated receipt evidence in A63, so A67
+conservatively uses account observation as the derived-state knowledge cutoff; it
+does not support backdated retrospective composite account snapshots. Initial-state
+provenance, scalar exposure accuracy and source authenticity remain caller assertions.
+No timestamp is shifted, no account is rebuilt and no risk arithmetic is changed.
+
 Fresh `SimulationRiskEvidence` invokes A63 for the exact trade/account/instrument/
 policy; A64 binds that evidence, proposal and actual replay decision. Evidence is
 reproduced even for rejected outcomes. Only a created intent reaches A65. A65 selects

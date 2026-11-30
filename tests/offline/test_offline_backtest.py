@@ -16,7 +16,7 @@ from aiomql_engine.strategy_signals import SmaCrossoverParameters, Signal, evalu
 from aiomql_engine.risk_evaluation import AccountRiskSnapshot, InstrumentRiskMetadata, LossModel, ProposedTradeRisk, RiskPolicy
 from aiomql_engine.simulated_intents import SimulatedIntentProposal
 from aiomql_engine.simulated_fills import FillWindow, FillCostPolicy, ExecutionPriceModel, CommissionConvention
-from aiomql_engine.simulated_portfolio import PortfolioScope, SimulatedPosition, ValuationMark, AccountingAction
+from aiomql_engine.simulated_portfolio import PortfolioScope, SimulatedPosition, ValuationMark, AccountingAction, AccountingFill
 MODULE="aiomql_engine.offline_backtest"
 D=Decimal
 
@@ -469,6 +469,155 @@ class OfflineBacktestTests(unittest.TestCase):
         self.assertEqual(warmed.scenarios[0].decision,result.scenarios[0].decision)
         self.assertEqual(warmed.final_portfolio.position,result.final_portfolio.position)
 
+    def temporal_close(self,series,*,observed_at,available_at,mark=None):
+        plan=self.closing_plan(series)
+        inputs=replace(plan.risk_inputs,account=replace(plan.risk_inputs.account,observed_at=observed_at),
+            account_available_at=available_at,state_mark=plan.risk_inputs.state_mark if mark is None else mark)
+        return replace(plan,risk_inputs=inputs)
+
+    def test_a68_01_exact_pre_position_account_snapshot_rejects(self):
+        series=self.research()
+        closing=self.temporal_close(series,observed_at=self.at(0),available_at=self.at(0))
+        self.assertEqual(closing.risk_inputs.account.equity,D("10007.75"))
+        self.assertEqual(closing.risk_inputs.account.valid_until,self.at(100))
+        with self.assertRaises(ValueError):
+            self.run_backtest(series,(self.plan(series),closing))
+
+    def test_account_observation_cannot_precede_state_changing_fill(self):
+        series=self.research()
+        closing=self.temporal_close(series,observed_at=self.at(7)-timedelta(microseconds=1),available_at=self.at(9),
+            mark=self.mark("1.1022",minute=7))
+        with self.assertRaises(ValueError):
+            self.run_backtest(series,(self.plan(series),closing))
+
+    def test_account_observation_cannot_predate_fill_evidence_despite_later_publication(self):
+        series=self.research()
+        closing=self.temporal_close(series,observed_at=self.at(8)-timedelta(microseconds=1),available_at=self.at(9),
+            mark=self.mark("1.1022",minute=7))
+        with self.assertRaises(ValueError):
+            self.run_backtest(series,(self.plan(series),closing))
+
+    def test_account_observation_cannot_precede_required_equity_mark(self):
+        series=self.research()
+        closing=self.temporal_close(series,observed_at=self.at(9)-timedelta(microseconds=1),available_at=self.at(9))
+        with self.assertRaises(ValueError):
+            self.run_backtest(series,(self.plan(series),closing))
+
+    def test_account_availability_cannot_precede_supporting_fill_evidence(self):
+        series=self.research()
+        closing=self.temporal_close(series,observed_at=self.at(7),available_at=self.at(8)-timedelta(microseconds=1),
+            mark=self.mark("1.1022",minute=7))
+        with self.assertRaises(ValueError):
+            self.run_backtest(series,(self.plan(series),closing))
+        with self.assertRaises(ValueError):
+            self.temporal_close(series,observed_at=self.at(8),available_at=self.at(8)-timedelta(microseconds=1))
+
+    def test_distant_validity_cannot_backdate_a_flat_state_after_full_close(self):
+        series=self.research((5,4,3,2,1,9,0,0,0,0,0,9))
+        reopening=self.plan(series,decision_minute=12,equity="10015.50")
+        account=replace(reopening.risk_inputs.account,observed_at=self.at(0),valid_until=self.at(100))
+        reopening=replace(reopening,risk_inputs=replace(reopening.risk_inputs,account=account,account_available_at=self.at(0)))
+        with self.assertRaises(ValueError):
+            self.run_backtest(series,(self.plan(series),self.closing_plan(series),reopening),config=replace(self.config,end_at=self.at(15)))
+
+    def test_account_observation_at_fill_knowledge_boundary_and_later_publication_passes(self):
+        series=self.research()
+        closing=self.temporal_close(series,observed_at=self.at(8),available_at=self.at(9),mark=self.mark("1.1022",minute=7))
+        scenario=self.run_backtest(series,(self.plan(series),closing)).scenarios[1]
+        self.assertEqual(scenario.risk_evidence.account.observed_at,self.at(8))
+        self.assertEqual(scenario.account_available_at,self.at(9))
+        self.assertEqual(scenario.portfolio_before.equity,D("10007.75"))
+
+    def test_initial_snapshot_can_predate_run_start_and_first_simulated_trade(self):
+        series=self.research()
+        opening=self.plan(series)
+        account=replace(opening.risk_inputs.account,observed_at=self.at(-1))
+        opening=replace(opening,risk_inputs=replace(opening.risk_inputs,account=account,account_available_at=self.at(0),
+            state_mark=self.mark("999",minute=12)))
+        result=self.run_backtest(series,(opening,))
+        self.assertEqual(result.scenarios[0].risk_decision.simulation_volume,D(".09"))
+        self.assertEqual(result.final_portfolio.balance,D("9998.75"))
+
+    def test_fill_knowledge_equality_and_one_microsecond_boundaries(self):
+        series=self.research()
+        for shift,accepted in ((-1,False),(0,True),(1,True)):
+            stamp=self.at(8)+timedelta(microseconds=shift)
+            closing=self.temporal_close(series,observed_at=stamp,available_at=stamp,mark=self.mark("1.1022",minute=7))
+            with self.subTest(microseconds=shift):
+                if accepted:
+                    self.assertEqual(self.run_backtest(series,(self.plan(series),closing)).final_portfolio.balance,D("10015.50"))
+                else:
+                    with self.assertRaises(ValueError):
+                        self.run_backtest(series,(self.plan(series),closing))
+
+    def test_declared_fill_horizon_is_part_of_account_state_knowledge(self):
+        series=self.research()
+        boundary=self.at(8)+timedelta(seconds=30)
+        opening=self.plan(series)
+        opening=replace(opening,fill_window=replace(opening.fill_window,end_at=boundary))
+        for stamp,accepted in ((boundary-timedelta(microseconds=1),False),(boundary,True)):
+            closing=self.temporal_close(series,observed_at=stamp,available_at=stamp,mark=self.mark("1.1022",minute=7))
+            with self.subTest(stamp=stamp):
+                if accepted:
+                    self.assertEqual(self.run_backtest(series,(opening,closing)).final_portfolio.balance,D("10015.50"))
+                else:
+                    with self.assertRaises(ValueError):
+                        self.run_backtest(series,(opening,closing))
+
+    def test_delayed_mark_knowledge_and_observation_are_not_conflated(self):
+        series=self.research()
+        boundary=self.at(8)+timedelta(seconds=30)
+        mark=replace(self.mark("1.1022",minute=8),available_at=boundary)
+        for shift,accepted in ((-1,False),(0,True),(1,True)):
+            stamp=boundary+timedelta(microseconds=shift)
+            closing=self.temporal_close(series,observed_at=stamp,available_at=self.at(9),mark=mark)
+            with self.subTest(microseconds=shift):
+                if accepted:
+                    scenario=self.run_backtest(series,(self.plan(series),closing)).scenarios[1]
+                    self.assertEqual(scenario.portfolio_before.mark,mark)
+                    self.assertEqual(scenario.portfolio_before.mark.observed_at,self.at(8))
+                else:
+                    with self.assertRaises(ValueError):
+                        self.run_backtest(series,(self.plan(series),closing))
+
+    def test_future_mark_cannot_support_an_earlier_account_risk_decision(self):
+        series=self.research()
+        mark=replace(self.mark("1.1022",minute=8),available_at=self.at(10))
+        closing=self.temporal_close(series,observed_at=self.at(9),available_at=self.at(9),mark=mark)
+        with self.assertRaises(ValueError):
+            self.run_backtest(series,(self.plan(series),closing))
+
+    def test_temporal_guard_does_not_invent_equity_for_unvalued_state(self):
+        series=self.research()
+        result=self.run_backtest(series,(self.plan(series),))
+        self.assertEqual(result.final_portfolio.valuation_status,"UNVALUED")
+        self.assertIsNone(result.final_portfolio.equity)
+        closing=self.closing_plan(series)
+        closing=replace(closing,risk_inputs=replace(closing.risk_inputs,state_mark=None))
+        with self.assertRaises(ValueError):
+            self.run_backtest(series,(self.plan(series),closing))
+
+    def test_outcome_constructor_cannot_bypass_account_state_timing(self):
+        series=self.research()
+        scenario=self.run_backtest(series,(self.plan(series),self.closing_plan(series))).scenarios[1]
+        evidence=replace(scenario.risk_evidence,account=replace(scenario.risk_evidence.account,observed_at=self.at(0)))
+        intent=self.api.build_simulated_intent(scenario.decision,evidence.risk_decision,proposal=scenario.proposal,evidence=evidence)
+        fill=replace(scenario.fill_outcome,intent=intent.intent)
+        ledger=scenario.portfolio_before.processed_fills+(AccountingFill(outcome=fill,action=scenario.action,account_scope=scenario.portfolio_before.account_scope),)
+        after=replace(scenario.portfolio_after,processed_fills=ledger)
+        with self.assertRaises(ValueError):
+            replace(scenario,risk_evidence=evidence,intent_outcome=intent,fill_outcome=fill,portfolio_after=after,account_available_at=self.at(0))
+
+    def test_ordered_account_timing_preserves_research_risk_volume_and_portfolio_goldens(self):
+        series=self.research()
+        closing=self.temporal_close(series,observed_at=self.at(8),available_at=self.at(9),mark=self.mark("1.1022",minute=7))
+        result=self.run_backtest(series,(self.plan(series),closing))
+        self.assertEqual((result.buy_count,result.sell_count,result.hold_count),(1,1,7))
+        self.assertEqual([item.risk_decision.simulation_volume for item in result.scenarios],[D(".09"),D(".09")])
+        self.assertEqual([item.risk_decision.trade_risk for item in result.scenarios],[D("90"),D("90")])
+        self.assertEqual((result.final_portfolio.realized_gross_pnl,result.final_portfolio.charged_fees,result.final_portfolio.balance),
+            (D("18"),D("2.50"),D("10015.50")))
+
     def test_resource_isolation_of_complete_pipeline_no_trade_and_invalid_paths(self):
         code="""
 import os,sys
@@ -480,6 +629,7 @@ case=OfflineBacktestTests()
 case.setUp()
 series=case.research()
 plans=(case.plan(series),case.closing_plan(series))
+stale=case.temporal_close(series,observed_at=case.at(0),available_at=case.at(0))
 assert 'MetaTrader5' not in sys.modules and 'aiomql' not in sys.modules and 'sqlite3' not in sys.modules
 def audit(event,args):
     if event in {'open','import','sqlite3.connect','socket.__new__','socket.connect','subprocess.Popen',
@@ -504,6 +654,12 @@ try:
     result=case.run_backtest(series,plans)
     assert result.final_portfolio.balance==Decimal('10015.50') and not result.broker_execution_authorized
     assert case.run_backtest(series).final_portfolio.balance==Decimal('10000')
+    try:
+        case.run_backtest(series,(plans[0],stale))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('account predates supporting evidence')
     try:
         case.api.run_offline_backtest(None,(),config=case.config,final_mark=None)
     except ValueError:

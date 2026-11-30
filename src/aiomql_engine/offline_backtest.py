@@ -161,6 +161,14 @@ def _state_consistency(before, proposal, action, account, instrument, expected_p
     """Bind A63 caller exposure to an A66 known state; do not compute new risk."""
     scope = before.scope
     _require(before.as_of == proposal.proposed_at and before.equity is not None)
+    # A derived account observation is a knowledge cutoff, not a backdated fill time.
+    # A66 requires the declared horizon as well as fill evidence to be available;
+    # a validated FILLED horizon already bounds its execution/evidence timestamps.
+    supporting_times = [item.outcome.window.end_at for item in before.processed_fills]
+    if before.mark is not None:
+        supporting_times.append(before.mark.available_at)
+    # With no derived state, the independently supplied initial account may be older.
+    _require(not supporting_times or max(supporting_times) <= account.observed_at)
     _require(account.equity == before.equity and _exact(expected_position) == _exact(before.position))
     _require(account.symbol == instrument.symbol == scope.instrument.symbol == proposal.trade.decision.symbol)
     _require(account.currency == scope.account_currency and proposal.volume_units == scope.volume_units)
