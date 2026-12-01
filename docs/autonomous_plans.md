@@ -1,0 +1,156 @@
+# Immutable autonomous proposal values (A74, schema v1)
+
+`aiomql_engine.autonomous_plans` contains value contracts only. A candidate is an
+**unsized hypothetical proposal**; it is neither A63 approval, an A64 intent, a
+fill nor a broker order. No policy, strategy evaluation, data selection, stop
+calculation, sizing, exposure derivation or orchestration is implemented.
+
+## Public API
+
+All four dataclasses are frozen, slotted and keyword-only. Every instance requires
+schema version1, `simulation_only=True`, `broker_execution_authorized=False`.
+Wrong types/subclasses, string enums, bool-as-int, noncanonical UTC, mutable model
+substitutes and contradictory bindings raise `ValueError`; unknown constructor
+fields/positional arguments raise `TypeError`. No coercion, rounding, wall clock,
+configuration loading, generated identity or I/O occurs.
+
+| Model | Required fields and semantics |
+| --- | --- |
+| `DecisionKey` | `run_scope`, `symbol`, `timeframe`, `research_basis`, `parameters: SmaCrossoverParameters`, `latest_close_at`. Identity includes full windows and latest visible close, not evaluation time. `None` is allowed only when a bound decision has no visible bars. It does not provide durable exactly-once processing or authenticate run scope. |
+| `CausalPriceAssumption` | `reference_bar: HistoricalBar`, `as_of`, `price: Decimal`, `role: PriceRole`, `provenance`. V1 supports only `PriceRole.REFERENCE_CLOSE`: positive finite price must match the supplied bar close **including Decimal representation**. Only BID/ASK bars closed and available by cutoff are accepted. Source headers/timestamps are retained in the bar rather than duplicated as conflicting assertions. Read-only properties expose `symbol`, `timeframe`, `price_basis`, `reference_close_at`, `reference_available_at`. |
+| `TradeCandidate` | `research: StrategyDecision`, `key`, `action: TradeAction`, `trade: ProposedTradeRisk`, `reference`, `stop_role: StopRole`, `desired_close_volume`, `portfolio_before: PortfolioSnapshot`, `portfolio_observed_at`, `portfolio_available_at`, `proposed_at`, `provenance`. Full unsized trade, side reference and supplied portfolio are internally bound. Explicit observation/publication fields preserve A68.1 without inventing a verified account. |
+| `PlanDecision` | `disposition: PlanDisposition`, `reason: PlanReason`, `research`, `key`, `candidate`. CANDIDATE requires one validated candidate matching the entire research/key. HOLD/REJECTED require `None`; there is no field for an approval, new intent, fill or P&L. |
+
+`PlanDisposition.CANDIDATE` pairs with `PlanReason.UNASSESSED_CANDIDATE`; HOLD
+with NO_ACTION; REJECTED with UNSUPPORTED_CONDITION. These are classification
+codes, not an implemented policy choosing when to hold or reject. A normal HOLD
+may wrap BUY/SELL research when a later policy chooses no action. Invalid object
+construction raises; it is not silently converted to a valid fallback order.
+
+## Binding and action rules
+
+- Key symbol/timeframe/research basis/full parameters/latest close must match the
+  supplied research record. A candidate's A63 trade decision and a CANDIDATE
+  outcome's research must match **every field**, including all SMA Decimal tuples,
+  schema and evaluation time. Numeric dataclass equality alone is insufficient.
+- Entry must match reference price representation. Reference symbol/timeframe and
+  close must match research identity/latest close. Research `as_of`, reference
+  cutoff and reference availability must not follow proposal. Equality is valid;
+  a future value by one microsecond rejects. This verifies supplied evidence;
+  without a historical view it cannot prove that the bar actually was the latest
+  or reproduce the research calculation. A75 owns those policy checks.
+- Research basis matches `portfolio_before.scope.instrument.price_basis`; it is
+  distinct from execution-side reference basis. BUY always uses ASK, SELL BID.
+  A66 has no portfolio timeframe field, so none is fabricated. Run scope is a
+  caller run label, separate from the portfolio's explicit account scope.
+- OPEN_LONG requires BUY, flat portfolio, no close target, OPEN_PROTECTIVE stop
+  strictly below entry. OPEN_SHORT requires SELL, flat portfolio, no close target,
+  OPEN_PROTECTIVE stop strictly above entry.
+- CLOSE_FULL requires an existing position, opposite transaction signal, target
+  exactly equal to its full remaining Decimal quantity/representation, and
+  CLOSE_ASSESSMENT stop on the closing trade's risk-valid side. It cannot represent
+  partial close, reversal, scale-in or hedge. The closing assessment stop does not
+  replace or mutate the original OPEN intent/stop in historical evidence.
+- REDUCE/REVERSE/scale-in actions are absent from the enum and rejected. No trade
+  volume, risk budget or approval is invented. A later A63/A64 stage can reject an
+  otherwise valid candidate, including a risk-reducing CLOSE. There is no bypass.
+
+A74 does not enforce a trading timeframe, reference freshness, tick grid, a fixed
+stop distance, bid/ask spread consistency or warmup/gap policy. Those are A75+
+objectives. It only validates the explicitly supplied value relationships. It
+uses accepted public model validators, never accepted private helpers. Nested
+A66/A65/A64 validation may reproduce *historical* risk/accounting evidence through
+accepted validators; A74 introduces no sizing algorithm, new risk decision, new
+intent, simulator call or portfolio-generation call.
+
+## Temporal state boundary (A68.1)
+
+The portfolio snapshot's `as_of` calculation cutoff must not follow proposal.
+Observation and publication are distinct caller assertions:
+
+```
+portfolio_observed_at <= portfolio_available_at <= proposed_at
+max(processed fill horizons, supporting fill evidence availability,
+    actual used mark availability) <= portfolio_observed_at
+```
+
+The support condition applies only when such supporting evidence exists, including
+closing fills that left the account flat. A later publication does not repair an
+observation preceding a required mark or fill horizon. Accepted A66 validation also
+requires all processed fills/used mark to be known by the snapshot cutoff.
+Observation is not inferred from execution time or a mark's earlier observation.
+
+An independently supplied initial state without processed fills/used mark retains
+its older observation/publication; no run-start/first-trade floor is invented.
+The new fields do not authenticate account assembly, complete history or receipts.
+An A66 UNVALUED snapshot can describe an existing position but supplies no equity
+for approval; unknown exposure remains unknown. A74 cannot prove absence of pending
+work, external positions or duplicate processing. Fresh account/equity/exposure and
+run-level sequencing are separate A77/A78 prerequisites.
+
+## Example: explicit unsized OPEN, no automatic policy
+
+```python
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal as D
+from aiomql_engine.historical_bars import HistoricalBar, HistoricalSeries, PriceBasis
+from aiomql_engine.strategy_signals import SmaCrossoverParameters, evaluate_sma_crossover
+from aiomql_engine.risk_evaluation import InstrumentRiskMetadata, LossModel, ProposedTradeRisk
+from aiomql_engine.simulated_portfolio import PortfolioScope, account_portfolio
+from aiomql_engine.autonomous_plans import (
+    DecisionKey, CausalPriceAssumption, TradeCandidate, PlanDecision,
+    PriceRole, TradeAction, StopRole, PlanDisposition, PlanReason,
+)
+
+start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+frame = timedelta(minutes=1)
+now = start + 6 * frame
+bars = tuple(HistoricalBar(symbol='EURUSD', timeframe=frame, price_basis=PriceBasis.BID,
+    open_at=start+i*frame, close_at=start+(i+1)*frame, available_at=start+(i+1)*frame,
+    open=D(p), high=D(p), low=D(p), close=D(p), provenance='synthetic-research')
+    for i, p in enumerate((5, 4, 3, 2, 1, 9)))
+series = HistoricalSeries(symbol='EURUSD', timeframe=frame, price_basis=PriceBasis.BID, bars=bars)
+decision = evaluate_sma_crossover(series.view(as_of=now),
+    SmaCrossoverParameters(short_window=3, long_window=5))
+metadata = InstrumentRiskMetadata(symbol='EURUSD', price_basis=PriceBasis.BID,
+    loss_model=LossModel.LINEAR_PRICE_DISTANCE, loss_currency='USD', conversion_currency='USD',
+    loss_per_price_unit_per_volume=D('100000'), conversion_to_account=D('1'),
+    volume_min=D('.01'), volume_max=D('5'), volume_step=D('.01'),
+    observed_at=start, valid_until=now+frame)
+scope = PortfolioScope(account_scope='synthetic-account', account_currency='USD',
+    initial_balance=D('10000'), initial_at=start, initially_flat=True,
+    history_complete_through=now+frame, instrument=metadata,
+    volume_units='synthetic-unit', provenance='caller-flat-history')
+book = account_portfolio(scope, (), as_of=now, mark=None)
+side = HistoricalBar(symbol='EURUSD', timeframe=frame, price_basis=PriceBasis.ASK,
+    open_at=now-frame, close_at=now, available_at=now,
+    open=D('1.1000'), high=D('1.1000'), low=D('1.1000'), close=D('1.1000'),
+    provenance='synthetic-side')
+reference = CausalPriceAssumption(reference_bar=side, as_of=now, price=side.close,
+    role=PriceRole.REFERENCE_CLOSE, provenance='caller-close-assumption')
+key = DecisionKey(run_scope='synthetic-run', symbol=decision.symbol,
+    timeframe=decision.timeframe, research_basis=decision.price_basis,
+    parameters=decision.parameters, latest_close_at=decision.decision_at)
+candidate = TradeCandidate(research=decision, key=key, action=TradeAction.OPEN_LONG,
+    trade=ProposedTradeRisk(decision=decision, entry=reference.price, stop=D('1.0900')),
+    reference=reference, stop_role=StopRole.OPEN_PROTECTIVE, desired_close_volume=None,
+    portfolio_before=book, portfolio_observed_at=now, portfolio_available_at=now,
+    proposed_at=now, provenance='caller-unsized-example')
+result = PlanDecision(disposition=PlanDisposition.CANDIDATE,
+    reason=PlanReason.UNASSESSED_CANDIDATE, research=decision, key=key, candidate=candidate)
+assert result.candidate is candidate and not result.broker_execution_authorized
+```
+
+The prices/metadata are deliberately synthetic, not broker specifications or a
+profitable strategy. The caller supplies this example; no autonomous plan generator
+exists in A74. Run focused tests with the standard-library offline runner:
+
+```powershell
+python -B -m unittest discover -s tests/offline -p test_autonomous_plans.py -v
+```
+
+No package-root export/CLI change, MT5 SDK import, I/O, worker, polling/recovery,
+production write or broker authorization is added. Readiness v1 remains unchanged:
+READY unreachable, ready_supported=false, actions_authorized=false,
+operational_verification=null. Stops are sizing assumptions, not installed orders;
+post-fill risk is not validated. A75 requires its own authorization.
