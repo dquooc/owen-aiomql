@@ -1,0 +1,198 @@
+"""Exercise the full decision pipeline over accepted offline fixtures."""
+
+from dataclasses import FrozenInstanceError, replace
+from decimal import Decimal, Inexact, localcontext
+import unittest
+from unittest.mock import patch
+
+import test_autonomous_candidate_adapter as fixtures
+
+from aiomql_engine.autonomous_account_state import SimulationRiskBudget
+from aiomql_engine.autonomous_candidate_adapter import adapt_research_event
+from aiomql_engine.autonomous_decision_pipeline import DecisionPipelineReason as Reason, run_decision_pipeline
+from aiomql_engine.autonomous_plans import StopRole, TradeAction
+from aiomql_engine.autonomous_state import RiskHealth
+from aiomql_engine.autonomous_risk_bridge import RiskBridgeReason
+from aiomql_engine.risk_evaluation import RiskPolicy, RiskReason, RiskStatus
+from aiomql_engine.simulation_exposure import ExposureStatus, derive_exposure
+from aiomql_engine.strategy_signals import Signal
+
+D = Decimal
+FRAME = fixtures.FRAME
+TICK = fixtures.TICK
+
+
+class AutonomousDecisionPipelineTests(unittest.TestCase):
+    def setUp(self):
+        self.adapters = fixtures.AutonomousCandidateAdapterTests()
+        self.adapters.setUp()
+
+    def inputs(self, values=fixtures.entry_fixtures.BUY, *, position=None, budget="200"):
+        args = self.adapters.inputs(values, position=position)
+        candidate_result = adapt_research_event(**args)
+        state = args["state"]
+        now = state.as_of
+        instrument = state.portfolio.scope.instrument
+        exposure = derive_exposure(
+            state.portfolio, instrument=instrument, instrument_available_at=instrument.observed_at,
+            assessed_at=now, portfolio_observed_at=state.portfolio_observed_at,
+            portfolio_available_at=state.portfolio_available_at, max_mark_age=FRAME,
+            pending_clear=True, provenance="synthetic exposure",
+        )
+        available = SimulationRiskBudget(
+            scope=state.portfolio.scope, available_risk_budget=D(budget),
+            observed_at=now, available_at=now, valid_until=now,
+        )
+        policy = RiskPolicy(
+            max_trade_risk=D("500"), max_trade_fraction=D("0.1"),
+            max_total_risk=D("500"), max_signal_age=FRAME,
+        )
+        del args["provenance"]
+        return dict(**args, candidate_result=candidate_result, exposure=exposure,
+                    budget=available, instrument=instrument, risk_policy=policy,
+                    decision_at=now, max_account_age=FRAME)
+
+    def intent_for(self, args, action, direction, expected_stop):
+        result = run_decision_pipeline(**args)
+        self.assertIs(result.reason, Reason.INTENT_CREATED)
+        candidate = args["candidate_result"].plan.candidate
+        self.assertIs(result.intent_result.candidate, candidate)
+        self.assertIs(result.capture.candidate, candidate)
+        self.assertIs(result.risk_decision, result.capture.assessment.risk_decision)
+        self.assertIs(result.risk_decision, result.intent_result.risk_decision)
+        self.assertIs(result.intent.volume, result.risk_decision.simulation_volume)
+        self.assertIs(result.intent.evidence.trade, candidate.trade)
+        self.assertIs(result.intent.evidence.instrument, args["instrument"])
+        self.assertIs(result.intent.evidence.policy, args["risk_policy"])
+        self.assertEqual(result.intent.proposed_at, args["decision_at"])
+        self.assertEqual((candidate.action, result.intent.direction), (action, direction))
+        self.assertEqual(result.intent.protective_stop.as_tuple(), D(expected_stop).as_tuple())
+        return result
+
+    def test_flat_buy_yields_open_long_intent(self):
+        args = self.inputs()
+        result = self.intent_for(args, TradeAction.OPEN_LONG, Signal.BUY, "1.0911")
+        self.assertIs(result.intent_result.candidate.stop_role, StopRole.OPEN_PROTECTIVE)
+        self.assertEqual(result.intent.volume, D(".20"))
+
+    def test_flat_sell_yields_open_short_intent(self):
+        args = self.inputs(fixtures.entry_fixtures.SELL)
+        result = self.intent_for(args, TradeAction.OPEN_SHORT, Signal.SELL, "1.1097")
+        self.assertIs(result.intent_result.candidate.stop_role, StopRole.OPEN_PROTECTIVE)
+
+    def test_long_sell_yields_full_close_intent(self):
+        args = self.inputs(fixtures.exit_fixtures.LONG_EXIT, position=Signal.BUY)
+        result = self.intent_for(args, TradeAction.CLOSE_FULL, Signal.SELL, "1.1100")
+        self.assertIs(result.intent_result.candidate.stop_role, StopRole.CLOSE_ASSESSMENT)
+        self.assertEqual(result.intent.volume, args["state"].portfolio.position.volume)
+        self.assertEqual(result.intent.evidence.account.available_risk_budget, D("90"))
+        self.assertEqual(args["state"].processed_fills[0].outcome.protective_stop, D("1.09"))
+
+    def test_short_buy_yields_full_close_intent(self):
+        args = self.inputs(fixtures.exit_fixtures.SHORT_EXIT, position=Signal.SELL)
+        result = self.intent_for(args, TradeAction.CLOSE_FULL, Signal.BUY, "1.0908")
+        self.assertIs(result.intent_result.candidate.stop_role, StopRole.CLOSE_ASSESSMENT)
+        self.assertEqual(result.intent.volume, args["state"].portfolio.position.volume)
+        self.assertEqual(args["state"].processed_fills[0].outcome.protective_stop, D("1.11"))
+
+    def test_a63_rejection_keeps_original_decision_without_intent(self):
+        result = run_decision_pipeline(**self.inputs(budget="0"))
+        self.assertIs(result.reason, RiskBridgeReason.A63_REJECTED)
+        self.assertIs(result.risk_decision, result.capture.assessment.risk_decision)
+        self.assertEqual((result.risk_decision.status, result.risk_decision.reason),
+                         (RiskStatus.REJECTED, RiskReason.NO_RISK_BUDGET))
+        self.assertIsNone(result.intent)
+
+    def test_undersized_close_never_yields_intent(self):
+        args = self.inputs(fixtures.exit_fixtures.LONG_EXIT, position=Signal.BUY, budget="89.999999999999999999")
+        result = run_decision_pipeline(**args)
+        self.assertIs(result.reason, RiskBridgeReason.CLOSE_VOLUME_MISMATCH)
+        self.assertIs(result.risk_decision.status, RiskStatus.APPROVED_FOR_SIMULATION)
+        self.assertEqual(result.risk_decision.simulation_volume.as_tuple(), D(".08").as_tuple())
+        self.assertIsNone(result.intent_result)
+        self.assertIsNone(result.intent)
+
+    def test_unknown_missing_or_unbound_account_evidence_yields_no_intent(self):
+        args = self.inputs()
+        unknown = replace(args["exposure"], pending_clear=None)
+        self.assertIs(unknown.status, ExposureStatus.UNKNOWN)
+        for changes in (
+            {"exposure": unknown}, {"exposure": None},
+            {"exposure": self.inputs()["exposure"]}, {"budget": None},
+        ):
+            with self.subTest(changes=tuple(changes)):
+                result = run_decision_pipeline(**(args | changes))
+                self.assertIs(result.reason, Reason.INVALID_ACCOUNT_EVIDENCE)
+                self.assertIsNone(result.risk_decision)
+                self.assertIsNone(result.intent)
+
+    def test_pending_unknown_and_unvalidated_candidate_are_blocked(self):
+        args = self.inputs()
+        state, supplied = args["state"], args["candidate_result"]
+        fixtures_state = self.adapters.gate.case
+        pending_state = fixtures_state.state(pending=fixtures_state.scenario())
+        candidate = supplied.plan.candidate
+        forged = replace(candidate, trade=replace(candidate.trade, stop=D("1.0921")))
+        forged_result = replace(supplied, plan=replace(supplied.plan, candidate=forged))
+        for changes, reason in (
+            ({"state": pending_state}, Reason.CONTROLLER_BLOCKED),
+            ({"state": replace(state, risk_health=RiskHealth.UNKNOWN)}, Reason.CONTROLLER_BLOCKED),
+            ({"state": replace(state, risk_health=RiskHealth.BREACH)}, Reason.CONTROLLER_BLOCKED),
+            ({"state": replace(state, latest_considered_close_at=state.as_of)}, Reason.CANDIDATE_MISMATCH),
+            ({"candidate_result": forged_result}, Reason.CANDIDATE_MISMATCH),
+            ({"candidate_result": None}, Reason.NO_CANDIDATE),
+            ({"candidate_result": self.inputs(("1.1",) * 6)["candidate_result"]}, Reason.NO_CANDIDATE),
+        ):
+            with self.subTest(reason=reason):
+                result = run_decision_pipeline(**(args | changes))
+                self.assertIs(result.reason, reason)
+                self.assertIsNone(result.intent)
+                self.assertIsNone(result.risk_decision)
+
+    def test_future_stale_scoped_or_mismatched_provenance_is_rejected(self):
+        args = self.inputs()
+        now = args["decision_at"]
+        future_budget = replace(args["budget"], available_at=now + TICK, valid_until=now + TICK)
+        stale_budget = replace(args["budget"], observed_at=now - TICK,
+                               available_at=now - TICK, valid_until=now - TICK)
+        changed_instrument = replace(args["instrument"], valid_until=args["instrument"].valid_until + TICK)
+        supplied = args["candidate_result"]
+        for changes, reason in (
+            ({"decision_at": now + TICK}, Reason.CANDIDATE_MISMATCH),
+            ({"budget": future_budget}, Reason.INVALID_ACCOUNT_EVIDENCE),
+            ({"budget": stale_budget}, Reason.INVALID_ACCOUNT_EVIDENCE),
+            ({"instrument": changed_instrument}, RiskBridgeReason.INVALID_BINDING),
+            ({"candidate_result": replace(supplied, provenance="unmatched label")}, Reason.CANDIDATE_MISMATCH),
+        ):
+            with self.subTest(changes=tuple(changes), reason=reason):
+                result = run_decision_pipeline(**(args | changes))
+                self.assertIs(result.reason, reason)
+                self.assertIsNone(result.intent)
+                self.assertIsNone(result.risk_decision)
+
+    def test_exact_decimal_immutable_deterministic_provenance_and_no_io(self):
+        args = self.inputs(budget="29.999999999999999999")
+        before = repr(args["state"])
+        forbidden = AssertionError("Unexpected I/O")
+        with (
+            patch("builtins.open", side_effect=forbidden),
+            patch("os.scandir", side_effect=forbidden),
+            patch("socket.socket", side_effect=forbidden),
+            patch("sqlite3.connect", side_effect=forbidden),
+            localcontext() as context,
+        ):
+            context.prec = 2
+            context.traps[Inexact] = True
+            flags = dict(context.flags)
+            result = run_decision_pipeline(**args)
+            self.assertEqual(result, run_decision_pipeline(**args))
+            self.assertEqual(dict(context.flags), flags)
+        self.assertEqual(result.intent.volume.as_tuple(), D(".02").as_tuple())
+        self.assertIs(result.intent.volume, result.risk_decision.simulation_volume)
+        self.assertEqual(result.intent.research_provenance, args["bid"].bars[-1].provenance)
+        self.assertEqual(result.intent.evidence.proposal_provenance, args["candidate_result"].provenance)
+        self.assertEqual(repr(args["state"]), before)
+        self.assertTrue(result.simulation_only)
+        self.assertFalse(result.broker_execution_authorized or result.intent.broker_execution_authorized)
+        with self.assertRaises(FrozenInstanceError):
+            result.intent_result = None
