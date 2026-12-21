@@ -1,24 +1,26 @@
-# Quy ước làm việc với Owen-AIOMQL
+# Làm việc với Owen-AIOMQL
 
-## Mốc đối chiếu
+Dots quản lý, giao việc, rà soát và nghiệm thu. Codex thực hiện, kiểm thử và báo cáo.
+Quyết định ngoài phạm vi đã duyệt thuộc chủ dự án.
 
-A78.3c đã được nghiệm thu tại `c9310731dafa0e0647021e1a3fd1d28cc621e85d`.
-Khi xác minh kịch bản chờ, giữ quyết định gốc và kiểm tra bằng chứng A64
-trên intent đã cung cấp. Không dựng lại intent hoặc bỏ qua xác minh.
+## Trước khi làm
 
-## Phạm vi offline
+1. Đọc [quy tắc](_ai/RULES.md) rồi [bàn giao](_ai/HANDOFF.md).
+2. Xác minh nhánh, HEAD, trạng thái Git và commit cha được giao.
+3. Đọc [quyết định liên quan](_ai/DECISIONS.md) rồi [công việc](_ai/TASKS.md).
+4. Chốt phạm vi tệp, phụ thuộc và tiêu chí. Chỉ mở nguồn, test và tài liệu cần thiết.
+5. Xem [lộ trình](_ai/ROADMAP.md) khi cần định hướng. Tài liệu kỹ thuật ở `docs/`.
 
-- Chỉ dùng dữ liệu tổng hợp và kiểm thử chọn lọc trong `tests/offline` bằng
-  Python 3.13 với mạng bị chặn. Không chạy pytest toàn repo hoặc fixture live.
-- Không kết nối MT5, SDK gốc, broker, tài khoản thật hay demo, cơ sở dữ liệu
-  dự án hoặc hệ thống sản xuất. Không gửi lệnh hoặc chạy migration.
-- Giữ nguyên chiến lược, Readiness v1 và các hợp đồng đã nghiệm thu trong
-  phạm vi này. Dùng tham số tường minh cho thời gian và chi phí mô phỏng.
-- Làm việc trên nhánh riêng. Chỉ đẩy thay đổi đã được duyệt đúng phạm vi.
+## Rào an toàn và quy trình
 
-## Mã nguồn và kiểm thử
-
-Giữ API cũ. Viết mã đơn giản, dùng tên nghiệp vụ mới bằng tiếng Việt không
-dấu khi phù hợp. Viết chú thích và docstring bằng tiếng Việt có dấu.
-Viết test tái hiện trước khi sửa, chạy lại các module liên quan và kiểm tra
-`git diff --check`. Báo rõ lệnh đã chạy, kết quả và giới hạn còn lại.
+- Giữ A78.3c tại `c9310731dafa0e0647021e1a3fd1d28cc621e85d`.
+  Giữ quyết định gốc, kiểm tra đủ bằng chứng A64 trên intent đã có, không dựng lại intent.
+- Chỉ mô phỏng offline với thời gian và chi phí tường minh. Không kết nối MT5, SDK gốc,
+  môi giới, tài khoản thật hoặc demo, DB dự án hay production. Không gửi lệnh hoặc chạy migration.
+- Giữ API cũ, chiến lược, Readiness v1 và hợp đồng đã nghiệm thu. Viết mã đơn giản.
+  Ưu tiên tên nghiệp vụ mới tiếng Việt không dấu, chú thích và docstring có dấu.
+- Viết test tái hiện trước khi sửa. Dùng Python 3.13, dữ liệu tổng hợp, chặn mạng,
+  chọn test và hồi quy trong `tests/offline`. Không quét pytest toàn repo hoặc chạy fixture live.
+- Kiểm tra `git diff --check`. Gửi diff, lệnh, log, kết quả và giới hạn cho Dots.
+- Sau nghiệm thu, cập nhật TASKS rồi ghi đè HANDOFF theo điều phối của Dots.
+  Chỉ đẩy đúng thay đổi đã duyệt lên nhánh riêng. Không merge main hoặc force push.
