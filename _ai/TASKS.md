@@ -30,7 +30,7 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 
 ## OWE-56
 
-- REVIEW · Sau OWE-55 · `docs/owe56` từ `67bb3e3229234de6ef26c3db30408157fcb43a0c`.
+- DONE · `e012cdf` · Sau OWE-55 · `docs/owe56` từ `67bb3e3229234de6ef26c3db30408157fcb43a0c`.
 - `docs/autonomous_plans.md` và `_ai/{TASKS,HANDOFF}.md`. Ví dụ Q11/Q12 phân biệt kiểm cổng
   và ghi một HOLD. Đối chiếu API, ca đã chạy, liên kết và diff. Không chạy lại test.
 
