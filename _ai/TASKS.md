@@ -27,6 +27,12 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
   HANDOFF 28/50 dòng, 53 liên kết tương đối và 5 neo hợp lệ. Git theo dõi đủ, không bỏ qua tệp.
   Kiểm tra diff đạt. Không chạy test chương trình vì chỉ đổi tài liệu.
 
+## OWE-51
+
+- REVIEW · Ưu tiên 1 · `work-owe51` từ `9b99dd9934e7b41f98bd6d53fee140762b820ce7`.
+- `tests/offline/test_offline_backtest.py` và `_ai/{TASKS,HANDOFF}.md`. A67 đạt 57/57 (1 mới).
+  Hai OPEN khai báo trước, chỉ lần khớp thứ hai ghi sổ và tính phí.
+
 ## OWE-49
 
 - DONE · Ưu tiên 1 · Q11 sau OWE-48 · `work-owe49` từ `ca905ca045e6d47107ac9329af2bb8728453e0a6`.
