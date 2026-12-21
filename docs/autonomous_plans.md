@@ -176,3 +176,14 @@ Mỗi lần chiếu có một giao dịch và một khoản phí nếu khớp. K
 giá định giá, equity chưa xác định. Đây chỉ là phép chiếu trong test,
 chưa xóa pending, cập nhật controller hay đánh giá rủi ro sau khớp.
 Không dùng cho giao dịch thật hoặc demo.
+
+## OWE-07 — Chiếu CLOSE_FULL từ vị thế BUY giả lập
+
+Từ OWE-06 (`bca3a5b`), chạy lại 215 test cùng 3 ca đóng vị thế, đạt
+218/218 trên Python 3.13 offline. Giá mở 1,1012, BID 1,0994 và trượt giá
+0,0002 cho giá đóng 1,0992. Đóng đủ 0,09 giữ giao dịch mở, thêm đúng
+một giao dịch đóng và đưa số dư về 9.979,50 sau tổng phí 2,50.
+Chiếu lại từ cùng đầu vào cho cùng kết quả. Bằng chứng trễ hoặc giá
+SELL tốt hơn đề xuất dẫn đến NO_FILL trong hai ca còn lại.
+Test không quyết định thời điểm xóa pending, chuyển mốc hay đánh giá
+rủi ro sau khớp. Không dùng cho giao dịch thật hoặc demo.

@@ -1,16 +1,41 @@
 """Chiếu một kịch bản chờ đã gắn lên danh mục giả lập ban đầu."""
 
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 from unittest.mock import patch
 
+import test_autonomous_decision_pipeline as quy_trinh
+import test_simulated_fills as du_lieu_nen
 import test_khop_kich_ban_cho as mau
+from aiomql_engine import autonomous_decision_pipeline as xu_ly
+from aiomql_engine.autonomous_plans import TradeAction
+from aiomql_engine.historical_bars import PriceBasis
+from aiomql_engine.strategy_signals import Signal
 from aiomql_engine import simulated_portfolio as a66
 from aiomql_engine.khop_kich_ban_cho import mo_phong_khop
 from aiomql_engine.simulated_fills import FillReason, FillStatus
 
 
-class KiemTraVongDoi(unittest.TestCase):
+class PhepChieu(unittest.TestCase):
+    def chieu(self, chuoi, luc):
+        """Luôn tính lại tại hạn gốc, không dùng kết quả lần trước."""
+        cho = self.goc.pending
+        ket_qua = mo_phong_khop(cho, chuoi, luc=luc)
+        if ket_qua is None or ket_qua.status is not FillStatus.FILLED:
+            return ket_qua, None
+
+        goc = self.goc.portfolio
+        giao_dich = a66.AccountingFill(
+            outcome=ket_qua, action=cho.accounting_action, account_scope=goc.account_scope,
+        )
+        danh_muc = a66.account_portfolio(
+            goc.scope, goc.processed_fills + (giao_dich,), as_of=cho.settlement_horizon, mark=None,
+        )
+        return ket_qua, danh_muc
+
+
+class KiemTraVongDoi(PhepChieu):
     def setUp(self):
         du_lieu = mau.KiemTraKhopCho()
         du_lieu.setUp()
@@ -61,18 +86,73 @@ class KiemTraVongDoi(unittest.TestCase):
         self.assertIsNone(danh_muc.equity)
         self.assertFalse(danh_muc.post_fill_risk_validated)
 
-    def chieu(self, chuoi, luc):
-        """Luôn tính lại tại hạn gốc, không dùng kết quả lần trước."""
-        cho = self.goc.pending
-        ket_qua = mo_phong_khop(cho, chuoi, luc=luc)
-        if ket_qua is None or ket_qua.status is not FillStatus.FILLED:
-            return ket_qua, None
 
-        goc = self.goc.portfolio
-        giao_dich = a66.AccountingFill(
-            outcome=ket_qua, action=cho.accounting_action, account_scope=goc.account_scope,
-        )
-        danh_muc = a66.account_portfolio(
-            goc.scope, goc.processed_fills + (giao_dich,), as_of=cho.settlement_horizon, mark=None,
-        )
-        return ket_qua, danh_muc
+class KiemTraDongToanBo(PhepChieu):
+    def setUp(self):
+        bo_mau = quy_trinh.AutonomousDecisionPipelineTests()
+        bo_mau.setUp()
+        dau_vao = bo_mau.inputs(quy_trinh.fixtures.exit_fixtures.LONG_EXIT, position=Signal.BUY)
+        ket_qua = xu_ly.run_decision_pipeline(**dau_vao)
+        dieu_kien = bo_mau.dieu_kien(dau_vao)
+        self.han = dau_vao["decision_at"] + 3 * quy_trinh.FRAME
+        cua_so = replace(dieu_kien["window"], end_at=self.han)
+        cho = xu_ly.tao_kich_ban_cho(dau_vao["state"], ket_qua, window=cua_so, costs=dieu_kien["costs"])
+        self.goc = xu_ly.gan_kich_ban_cho(dau_vao["state"], cho, event=dau_vao["event"])
+        self.assertIsNotNone(self.goc.pending)
+        self.truoc = repr(self.goc)
+
+    def chuoi_bid(self, co_luc, gia):
+        nen = du_lieu_nen.SimulatedFillTests()
+        nen.setUp()
+        nen.now = self.goc.pending.proposed_at
+        return nen.series(prices=("1.1000", gia, "1.1040"), basis=PriceBasis.BID,
+                          available={1: co_luc})
+
+    def tearDown(self):
+        self.assertEqual(repr(self.goc), self.truoc)
+        self.assertEqual(len(self.goc.processed_fills), 1)
+        self.assertEqual(self.goc.portfolio.position.volume, Decimal("0.09"))
+        self.assertEqual(self.goc.portfolio.mark.price, Decimal("1.1022"))
+
+
+    def test_dong_dung_khoi_luong_va_khong_nhan_doi_phi(self):
+        chuoi = self.chuoi_bid(self.han, "1.0994")
+        ket_qua, danh_muc = self.chieu(chuoi, self.han)
+        self.assertIs(ket_qua.status, FillStatus.FILLED)
+        self.assertIs(self.goc.pending.candidate.action, TradeAction.CLOSE_FULL)
+        self.assertEqual(ket_qua.volume, self.goc.portfolio.position.volume)
+        self.assertEqual(ket_qua.volume, Decimal("0.09"))
+        self.assertEqual(ket_qua.fill.fill_price, Decimal("1.0992"))
+        mo, dong = danh_muc.processed_fills
+        self.assertIs(mo, self.goc.processed_fills[0])
+        self.assertIs(mo.action, a66.AccountingAction.OPEN)
+        self.assertIs(dong.action, a66.AccountingAction.CLOSE)
+        self.assertIs(dong.outcome, ket_qua)
+        self.assertEqual(dong.account_scope, self.goc.account_scope)
+        self.assertIs(danh_muc.scope, self.goc.portfolio.scope)
+        self.assertIsNone(danh_muc.position)
+        self.assertEqual(danh_muc.realized_gross_pnl, Decimal("-18"))
+        self.assertEqual(danh_muc.charged_fees - self.goc.portfolio.charged_fees, Decimal("1.25"))
+        self.assertEqual(danh_muc.charged_fees, Decimal("2.50"))
+        self.assertEqual(danh_muc.balance, Decimal("9979.50"))
+        self.assertEqual(danh_muc.equity, danh_muc.balance)
+        for luc in (self.han, self.han + quy_trinh.FRAME):
+            self.assertEqual(self.chieu(chuoi, luc), (ket_qua, danh_muc))
+
+    def test_bang_chung_dong_tre_giu_vi_the_cu(self):
+        chuoi = self.chuoi_bid(self.han + quy_trinh.TICK, "1.0994")
+        with patch.object(a66, "account_portfolio", side_effect=AssertionError):
+            ket_qua, danh_muc = self.chieu(chuoi, self.han)
+            self.assertEqual(self.chieu(chuoi, self.han + quy_trinh.FRAME), (ket_qua, None))
+        self.assertIs(ket_qua.status, FillStatus.NO_FILL)
+        self.assertIs(ket_qua.reason, FillReason.EVIDENCE_UNAVAILABLE)
+        self.assertIsNone(ket_qua.fill)
+        self.assertIsNone(danh_muc)
+        self.assertEqual(self.goc.portfolio.charged_fees, Decimal("1.25"))
+
+    def test_khong_dong_khi_gia_tot_hon_de_xuat(self):
+        chuoi = self.chuoi_bid(self.han, "1.1034")
+        ket_qua, danh_muc = self.chieu(chuoi, self.han)
+        self.assertIs(ket_qua.status, FillStatus.NO_FILL)
+        self.assertIs(ket_qua.reason, FillReason.PRICE_IMPROVEMENT_UNSUPPORTED)
+        self.assertIsNone(danh_muc)
