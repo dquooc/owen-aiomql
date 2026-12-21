@@ -29,13 +29,14 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 
 ## OWE-29
 
-- ID Codex `OWE-29` · READY · Ưu tiên tiếp theo. Phụ thuộc OWE-27b và Q06.
-- Cha là HEAD bàn giao OWE-28 sau công bố, ngay trên mã `42ef1cb`. Xác minh ref trước khi tạo nhánh.
+- ID Codex `OWE-29` · DONE · Đã nghiệm thu. Phụ thuộc OWE-27b và Q06.
+- Cha `354fbd0bdd0ec96a8dcc75cc4ca2ee15dd3ef12f`, nhánh `work-owe29`.
 - Tệp `src/aiomql_engine/phien_replay.py`, `tests/offline/test_phien_replay.py`, `docs/autonomous_plans.md`.
 - Ghi đúng một đợt kế tiếp có một nến cũ công bố trước lúc kết thúc, tiến chỉ số và giữ mốc đóng.
   Không bỏ bước, gộp nến hay nhảy khoảng. Chỉ thử cổng phút 9 với danh mục tươi và KNOWN đã có.
-- Cần test thứ tự, trùng, phạm vi, thời gian, sổ và rủi ro bất biến, không gọi nghiệp vụ khi ghi.
-  Chưa có commit kết quả hoặc test nghiệm thu.
+- Dots duyệt diff và log của `61e611a2f3c5404b618bbc2ee81b7240f2dca69c` tại OWE-30.
+  107/107 test offline đạt, gồm 12 test phiên và 95 hồi quy. Có trùng đợt trước, không cộng dồn.
+  Đã kiểm tra thứ tự, trùng, phạm vi, thời gian, sổ và rủi ro bất biến, không gọi nghiệp vụ khi ghi.
 
 ## OWE-27
 
@@ -45,7 +46,7 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
   `fcd5aa3`, sau đó sửa kiểm tra chỉ số tại `42ef1cbdce84ec4b68614f34b1cb308ec88d798f`.
 - Tệp `src/aiomql_engine/phien_replay.py`, `tests/offline/test_phien_replay.py`, `docs/autonomous_plans.md`.
 - Gắn đúng pending, ghi 7 rồi 8 từ mốc 6, thử cổng 9/10. Không bỏ qua chỉ số khi mốc đóng trùng.
-  Cổng không tiêu thụ bước mới. Chưa hỗ trợ ghi đợt giữ nguyên mốc, phiên có fill hoặc lịch sử cũ.
+  Cổng không tiêu thụ bước mới. OWE-29 bổ sung ghi nến cũ giữ nguyên mốc. Phiên có fill và lịch sử cũ vẫn ngoài phạm vi.
 - Dots duyệt diff và log 106/106 test offline chọn lọc, gồm 11 test phiên. Không cộng lại 105 test gốc.
 
 ## OWE-25
