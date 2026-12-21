@@ -247,5 +247,25 @@ quyết định. Chưa có quy tắc cấp lại `KNOWN`, kể cả khi A77.1c t
 
 Trước hạn, hàm trả `CHUA_DEN_HAN`. Với NO_FILL, hàm giữ mã A65.
 Thời điểm sai hoặc dữ liệu không hợp lệ không thay đổi trạng thái gốc.
-Chưa có lối giải phóng được duyệt cho pending bị giữ lại. Không tự
-thử lại, hủy hoặc gia hạn. Xem [test quyết toán](../tests/offline/test_quyet_toan_mo_phong.py).
+Hàm không tự thử lại, hủy hoặc gia hạn. Xem [test quyết toán](../tests/offline/test_quyet_toan_mo_phong.py).
+
+## OWE-19 — Kết thúc thủ công khi không khớp
+
+Từ hạn gốc trở đi, gọi riêng `khop_kich_ban_cho.ket_thuc_khong_khop` với
+đúng pending của trạng thái hiện hành, lý do và thời điểm UTC. Hai nến
+liên tiếp phải liền nhau và đã công bố tại hạn gốc. Nến trước bao phủ
+thời điểm đề xuất, nến sau là nến đầu mở sau đề xuất. Chỉ kết thúc khi
+A65 xác minh `PRICE_IMPROVEMENT_UNSUPPORTED`. Với `NO_ELIGIBLE_BAR`,
+`BAR_OUTSIDE_HORIZON`, `EVIDENCE_UNAVAILABLE` hoặc dữ liệu sai, yêu cầu
+bị từ chối và pending vẫn còn.
+
+Thao tác lưu dấu vết, giữ mốc nến và `last_settled_horizon`, không tạo
+giao dịch, phí hoặc lần thử lại. Bên gọi phải giữ trạng thái mới nhất.
+Hàm thuần không lưu bền và không bảo đảm xử lý đúng một lần giữa nhiều
+tiến trình hoặc khi dùng lại bản trạng thái cũ.
+
+Cổng bỏ qua bước có `evaluated_at` trước lúc kết thúc thủ công dù
+`considered_at` muộn hơn. Từ đúng mốc này, vẫn cần danh mục tươi,
+`KNOWN` đã có và bước liền trước khớp mốc nến đã xét. Nếu thiếu bước
+tiền nhiệm phù hợp, cổng trả `MISSING_PREDECESSOR`, không tự nhảy mốc.
+Xem [test kết thúc thủ công](../tests/offline/test_ket_thuc_khong_khop.py).

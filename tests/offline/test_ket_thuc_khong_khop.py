@@ -17,6 +17,8 @@ from aiomql_engine.simulated_fills import FillReason
 
 class KetThucKhongKhop(unittest.TestCase):
     def setUp(self):
+        self.bo = cong.AutonomousResearchGateTests()
+        self.bo.setUp()
         self.mo = mau.KiemTraVongDoi()
         self.mo.setUp()
         self.goc = self.mo.goc
@@ -87,7 +89,7 @@ class KetThucKhongKhop(unittest.TestCase):
     def test_cong_van_chan_khi_thieu_danh_muc_moi_hoac_rui_ro(self):
         bo = cong.AutonomousResearchGateTests()
         bo.setUp()
-        su_kien = bo.event(bo.replay(), 1, considered_at=self.han)
+        su_kien = self.su_kien_ke(replace(self.goc, as_of=self.han), self.han)
         for muc, ly_do in ((RiskHealth.KNOWN, ResearchGateReason.PORTFOLIO_UNAVAILABLE),
                            (RiskHealth.UNKNOWN, ResearchGateReason.RISK_UNKNOWN),
                            (RiskHealth.BREACH, ResearchGateReason.RISK_BREACH)):
@@ -140,3 +142,59 @@ class KetThucKhongKhop(unittest.TestCase):
         moi = ket_thuc_khong_khop(self.goc, self.nen, **self.tham_so)
         khac = bo.event(bo.replay(short_window=2), 1, considered_at=self.han)
         bo.assert_gate(moi, khac, ResearchGateStatus.SKIP, ResearchGateReason.SCOPE_MISMATCH)
+
+    def su_kien_ke(self, moi, luc, *, cua_so=3):
+        """Công bố nến kế tiếp đúng lúc yêu cầu, không thêm bước trung gian."""
+        mau_gia = quy_trinh.fixtures
+        gia = mau_gia.exit_fixtures.LONG_EXIT if moi.processed_fills else mau_gia.entry_fixtures.BUY
+        bid, _ = mau_gia.entry_fixtures.market(gia + ("1.1000",), cutoff=luc)
+        chuoi = cong.HistoricalSeries(
+            symbol=bid.symbol, timeframe=bid.timeframe, price_basis=bid.price_basis,
+            bars=bid.bars[:-1] + (replace(bid.bars[-1], available_at=luc),),
+        )
+        replay = cong.run_sma_replay(
+            chuoi, cong.SmaCrossoverParameters(short_window=cua_so, long_window=5),
+            start_at=cong.at(6), end_at=luc,
+        )
+        self.assertEqual(replay.steps[-2].latest_visible_bar_at, moi.latest_considered_close_at)
+        self.assertEqual(replay.steps[-1].evaluated_at, luc)
+        return self.bo.event(replay, len(replay.steps) - 1, considered_at=moi.as_of)
+
+    def danh_muc_tuoi(self, moi, luc):
+        self.assertIs(moi.risk_health, RiskHealth.KNOWN)
+        danh_muc = mau.a66.account_portfolio(
+            moi.portfolio.scope, moi.processed_fills, as_of=luc, mark=moi.portfolio.mark,
+        )
+        return replace(moi, portfolio=danh_muc, as_of=luc, portfolio_observed_at=luc,
+                       portfolio_available_at=luc)
+
+    def test_khong_mo_lai_buoc_cu_chi_vi_xet_muon(self):
+        luc = self.han + cong.FRAME
+        moi = ket_thuc_khong_khop(self.goc, self.nen, **(self.tham_so | dict(luc=luc)))
+        tuoi = self.danh_muc_tuoi(moi, luc + cong.FRAME)
+        cu = self.su_kien_ke(tuoi, luc - cong.TICK)
+        self.bo.assert_gate(tuoi, cu, ResearchGateStatus.SKIP, ResearchGateReason.BEFORE_MANUAL_RELEASE)
+        for moc in (luc, tuoi.as_of):
+            self.bo.assert_gate(tuoi, self.su_kien_ke(tuoi, moc),
+                                ResearchGateStatus.ALLOW, ResearchGateReason.ELIGIBLE)
+
+    def test_khong_nhay_qua_buoc_trung_gian(self):
+        moi = ket_thuc_khong_khop(self.goc, self.nen, **self.tham_so)
+        tuoi = self.danh_muc_tuoi(moi, self.han)
+        su_kien = self.bo.event(self.bo.replay(), 3)
+        self.bo.assert_gate(tuoi, su_kien, ResearchGateStatus.DEFER, ResearchGateReason.MISSING_PREDECESSOR)
+        self.assertEqual(tuoi.latest_considered_close_at, self.goc.latest_considered_close_at)
+
+    def test_sau_fill_va_khong_khop_van_giu_luong_cu(self):
+        dong = mau.KiemTraDongToanBo()
+        dong.setUp()
+        moi = ket_thuc_khong_khop(dong.goc, dong.chuoi_bid(dong.han, "1.1034"),
+                                  cho=dong.goc.pending, luc=dong.han, ly_do="Đã đối chiếu")
+        tuoi = self.danh_muc_tuoi(moi, dong.han)
+        self.assertIs(tuoi.processed_fills[0], dong.goc.processed_fills[0])
+        self.assertEqual(tuoi.portfolio.charged_fees, dong.goc.portfolio.charged_fees)
+        self.assertEqual(tuoi.last_settled_horizon, dong.goc.last_settled_horizon)
+        self.bo.assert_gate(tuoi, self.su_kien_ke(tuoi, dong.han),
+                            ResearchGateStatus.ALLOW, ResearchGateReason.ELIGIBLE)
+        self.bo.assert_gate(tuoi, self.su_kien_ke(tuoi, dong.han, cua_so=2),
+                            ResearchGateStatus.SKIP, ResearchGateReason.SCOPE_MISMATCH)

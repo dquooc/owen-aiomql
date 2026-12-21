@@ -42,6 +42,7 @@ class ResearchGateReason(StrEnum):
     NOT_AVAILABLE = "NOT_AVAILABLE"
     DUPLICATE_OR_OLDER_CLOSE = "DUPLICATE_OR_OLDER_CLOSE"
     BEFORE_SETTLEMENT = "BEFORE_SETTLEMENT"
+    BEFORE_MANUAL_RELEASE = "BEFORE_MANUAL_RELEASE"
     MISSING_PREDECESSOR = "MISSING_PREDECESSOR"
     PENDING_SCENARIO = "PENDING_SCENARIO"
     RISK_UNKNOWN = "RISK_UNKNOWN"
@@ -162,6 +163,9 @@ def check_research_event(state: AutonomousState, event: ResearchEvent) -> Resear
         return ResearchGateResult(skip, reason.DUPLICATE_OR_OLDER_CLOSE)
     if settled is not None and step.evaluated_at < settled:
         return ResearchGateResult(skip, reason.BEFORE_SETTLEMENT)
+    # Xét muộn không làm bước replay trước lúc kết thúc thủ công trở thành hợp lệ.
+    if state.lich_su_khong_khop and step.evaluated_at < state.lich_su_khong_khop[-1].luc:
+        return ResearchGateResult(skip, reason.BEFORE_MANUAL_RELEASE)
     if state.pending is not None:
         return ResearchGateResult(defer, reason.PENDING_SCENARIO)
 
