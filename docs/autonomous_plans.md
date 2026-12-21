@@ -314,5 +314,21 @@ Bước phút 9 vẫn nhận `DEFER / MISSING_PREDECESSOR` khi bỏ qua đợt �
 OWE-29 cho phép ghi chính đợt đó nếu phiên đã ghi nhận một nến duy nhất
 đóng trước mốc hiện tại và công bố trước lúc kết thúc thủ công. Dấu vết
 giữ riêng `moc_dong_nen` và lúc công bố. Chỉ số tăng một, mốc đóng giữ nguyên.
-Ví dụ, sau khi ghi bước 3 cho nến cũ đến giữa phút 8 và 9, thử cổng ở
-bước 4 cho phút 9 với danh mục tươi. Không tự xét bước 4 hay cấp lại KNOWN.
+
+### Chạy ví dụ nến cũ đến trễ
+
+Từ gốc kho trong môi trường Linux đã chặn mạng bằng seccomp, chạy riêng
+[ca mô phỏng](../tests/offline/test_phien_replay.py#L200-L240) với dữ liệu giả.
+
+```bash
+PYTHONPATH=src:tests/offline python3.13 -B -S -m unittest -v test_phien_replay.KiemTraPhien.test_khong_bo_qua_dot_cong_bo_giu_nguyen_moc_dong
+```
+
+Khi đạt, unittest in `OK`. Để đọc các kiểm tra, theo dõi mốc đóng mới nhất
+từ phút 6 → 7 → 8 → 8 (nến đóng phút 0 vừa công bố) → 9.
+Sau khi kết thúc thủ công NO_FILL ở phút 9, so sánh hai ảnh chụp độc lập
+của phiên phẳng có sẵn `KNOWN`, mỗi lần dùng danh mục tươi cùng phiên.
+
+- Đã ghi bước 1 và 2. Thử bước 4 (phút 9) lúc phút 10 cho `DEFER / MISSING_PREDECESSOR`.
+- Ghi thêm bước 3 cho nến cũ, giữ mốc phút 8. Thử bước 4 lúc phút 9 cho
+  `ALLOW / ELIGIBLE`. Cổng chỉ trả kết quả, không tiêu thụ bước 4, mở giao dịch hay cấp lại `KNOWN`.

@@ -27,6 +27,14 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
   HANDOFF 28/50 dòng, 53 liên kết tương đối và 5 neo hợp lệ. Git theo dõi đủ, không bỏ qua tệp.
   Kiểm tra diff đạt. Không chạy test chương trình vì chỉ đổi tài liệu.
 
+## OWE-31
+
+- REVIEW · Ưu tiên 1 · Phụ thuộc OWE-29 đã công bố qua OWE-30.
+- Parent `df02cb149ce1a97f669efbc285989f3b597ead25` · Nhánh `work-owe31`.
+- Phạm vi [ví dụ đọc cổng](../docs/autonomous_plans.md#chạy-ví-dụ-nến-cũ-đến-trễ), _ai/TASKS.md và _ai/HANDOFF.md.
+- Tiêu chí: chạy riêng ca nến cũ, giải thích thiếu bước và ALLOW không tiêu thụ bước.
+- Đạt 1/1 trên Python 3.13.5 với seccomp. Commit tài liệu chờ Dots duyệt.
+
 ## OWE-29
 
 - ID Codex `OWE-29` · DONE · Đã nghiệm thu. Phụ thuộc OWE-27b và Q06.
