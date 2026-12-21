@@ -88,3 +88,15 @@ Khi thay đổi, giữ mục cũ, ghi trạng thái và mã thay thế ở cả 
 - Từ chối thì giữ mốc, chỉ nộp lại thủ công. Không cấp KNOWN, khớp, quyết toán hay gửi lệnh.
 - Hiệu lực trong bộ nhớ phiên. [OWE-37](TASKS.md#owe-37) và OWE-37b đã nghiệm thu tại
   `986e6856b1b3104cd0a03b081a904a6b848dd4e2`. Đạt 96/96 ca chọn lọc, giữ nguyên RiskPolicy.
+
+## Q11 — Tiếp nối thủ công một lần sau Q05 của OPEN mới
+
+- Quốc duyệt ngày 21/12/2026 lúc 22:21 ICT, `Sentinel_30f6bd95706c819194acae50cc7fface`.
+  Hiệu lực trong mô phỏng offline. OWE-49 từ `ca905ca`, sau kiểm chứng OWE-47.
+- Để kiểm tra bước liền kề khi nhánh cũ đã khóa, chỉ cấp một nhánh mới từ trạng thái
+  Q05 đã xác minh và chỉ số, mốc OPEN đã lưu. Giữ khóa mọi nhánh cũ. Không phát lại OPEN.
+- Chỉ dùng nguồn đã gắn và bằng chứng liên tục đã công bố tại lúc thao tác UTC.
+  Thiếu dữ liệu thì giữ khóa, cho yêu cầu lại thủ công. Không tự thử lại, nhảy bước hay nối nguồn.
+- Giữ danh mục, sổ, phí, lịch sử, chính sách và rủi ro. Cấm tiếp nối sau FILLED, UNKNOWN
+  hoặc BREACH. Không cấp KNOWN. Cấp nhánh không xét bước hay chạy pipeline.
+  Kiểm tra bước tiếp phải qua cổng với dữ liệu tươi. Không lưu bền hay tự động giao dịch.

@@ -144,6 +144,16 @@ def _ly_do_khoa(buoc: _BuocMo):
 
 
 @dataclass(frozen=True, slots=True)
+class NhanhTiepNoi:
+    """Con trỏ OPEN đã kết thúc. Chỉ cho kiểm tra cổng của bước kế tiếp."""
+
+    chi_so: int
+    moc: datetime
+    pham_vi: PortfolioScope
+    kiem_tra: Callable[..., ResearchGateResult]
+
+
+@dataclass(frozen=True, slots=True)
 class SauKetThuc:
     pham_vi: PortfolioScope
     lich_su: tuple[DauBuoc, ...]
@@ -157,6 +167,7 @@ class SauKetThuc:
     xem_khop: Callable[..., XemTruocKhop] | None = None
     chot_khop: Callable[..., BienNhanChot] | None = None
     ket_thuc_mo: Callable[..., FillReason] | None = None
+    tiep_noi: Callable[..., NhanhTiepNoi] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +235,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
     nhanh_chinh = None
     chinh_sach_goc = None
     dang_mo: _BuocMo | None = None
+    da_tiep_noi = False
 
     def lich_su_hold():
         with khoa_ghi:
@@ -531,6 +543,43 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                 dang_mo = _BuocMo(dang_mo.chi_so, sau, da_ket_thuc_khong_khop=True)
                 return ma
 
+        def tiep_noi(*, luc):
+            """Cấp một lần từ Q05. Nhánh cũ vẫn giữ nguyên khóa dang_mo."""
+            nonlocal da_tiep_noi
+            with khoa_ghi:
+                _can(not da_tiep_noi and nhanh_chinh is nhanh and dang_mo is not None
+                     and dang_mo.da_ket_thuc_khong_khop)
+                goc = dang_mo.trang_thai
+                i = dang_mo.chi_so + 1
+                moc = goc.latest_considered_close_at
+                _can(goc.pending is None and goc.risk_health is RiskHealth.KNOWN
+                     and _utc(luc) and i < len(cac_dot))
+                dot = cac_dot[i]
+                _can(goc.lich_su_khong_khop[-1].luc <= dot.luc <= luc <= as_of
+                     and cac_dot[i - 1].moc_moi_nhat == moc
+                     and dot.cac_moc_dong == (moc + nguon.timeframe,))
+                # ASK đến sau lúc BID được xét không thể bổ sung cho bước này.
+                bid = nguon.view(as_of=dot.luc)
+                ask, chinh_sach, _, _ = cau_hinh
+                _kiem_tra_gia(bid, ask.view(as_of=dot.luc), chinh_sach, luc,
+                              replay.parameters.long_window + 1)
+                pham_vi_moi = deepcopy(goc.portfolio.scope)
+
+                def kiem_tra_buoc_ke(j, *, danh_muc, quan_sat, cong_bo, considered_at):
+                    with khoa_ghi:
+                        _can(type(j) is int and j == i and _utc(quan_sat) and _utc(cong_bo)
+                             and _utc(considered_at) and luc <= quan_sat <= cong_bo <= considered_at <= as_of)
+                        _can(type(danh_muc) is PortfolioSnapshot and danh_muc.scope is pham_vi_moi
+                             and _exact(pham_vi_moi) == _exact(goc.portfolio.scope)
+                             and danh_muc.processed_fills == goc.processed_fills and danh_muc.as_of == considered_at)
+                        tam = replace(goc, portfolio=danh_muc, portfolio_observed_at=quan_sat,
+                                      portfolio_available_at=cong_bo, as_of=considered_at)
+                        return check_research_event(tam, su_kien(i, considered_at))
+
+                ket_qua = NhanhTiepNoi(dang_mo.chi_so, moc, pham_vi_moi, kiem_tra_buoc_ke)
+                da_tiep_noi = True
+                return ket_qua
+
         def chot_khop(*, luc, quan_sat, cong_bo, gia_dinh_gia, cong_bo_cong_cu,
                       tuoi_gia_toi_da, gioi_han, xac_nhan_het_cho, nguon_phoi_nhiem):
             """Tính lại từ nguồn riêng và đóng phiên sau một lần ghi sổ thành công."""
@@ -586,7 +635,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
 
         if cau_hinh:
             return SauKetThuc(pham_vi, deepcopy(lich_su), ghi_dau, kiem_tra, ghi_hold,
-                               lich_su_hold, bao_cao, mo_cho, gan_nguon_khop, xem_khop, chot_khop, ket_thuc_mo)
+                               lich_su_hold, bao_cao, mo_cho, gan_nguon_khop, xem_khop, chot_khop, ket_thuc_mo, tiep_noi)
         return SauKetThuc(pham_vi, lich_su, ghi_dau, kiem_tra)
 
     return PhienReplay(bid, event, gan_cho)

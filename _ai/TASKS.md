@@ -27,6 +27,14 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
   HANDOFF 28/50 dòng, 53 liên kết tương đối và 5 neo hợp lệ. Git theo dõi đủ, không bỏ qua tệp.
   Kiểm tra diff đạt. Không chạy test chương trình vì chỉ đổi tài liệu.
 
+## OWE-49
+
+- REVIEW · Ưu tiên 1 · Q11 sau OWE-48 · `work-owe49` từ `ca905ca045e6d47107ac9329af2bb8728453e0a6`.
+- `src/aiomql_engine/phien_replay.py`, `tests/offline/test_phien_replay.py`,
+  `_ai/{DECISIONS,TASKS,HANDOFF}.md`. Cấp một nhánh chỉ kiểm tra cổng sau Q05 của OPEN mới.
+  Giữ khóa cũ, mốc, sổ và rủi ro. Không tự xét, không nhảy bước hoặc dùng nguồn thay thế.
+- Đạt 83/83 ca chọn lọc (6 mới) với Python 3.13 và seccomp. Chờ Dots duyệt diff và log.
+
 ## OWE-47
 
 - DONE · `a29bb1d` · Ưu tiên 1 · Sau OWE-46 · `work-owe47` từ `f4758692aa2e013d72526d22c8c45adc4640f4fb`.

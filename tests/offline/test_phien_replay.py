@@ -1309,3 +1309,143 @@ class KiemTraPhien(unittest.TestCase):
             with self.assertRaises(ValueError):
                 nhanh.kiem_tra(i, **du_lieu)
             self.assertEqual(nhanh.bao_cao(i, **du_lieu), bao_cao)
+
+    def cho_tiep_noi(self, *, bo_bid=False, bo_ask=False, tre_ask=False, cheo=False):
+        han = gia.at(10)
+        self.tham_so["as_of"] = gia.at(11)
+        self.args["entry_policy"] = replace(self.args["entry_policy"], max_bar_delay=mau.TICK)
+        bid, ask = self.nguon_hold("1.1000")
+
+        def sua(nguon, bo, tre, gia_cheo):
+            nen = nguon.bars[9]
+            if bo:
+                return replace(nguon, bars=nguon.bars[:9] + nguon.bars[10:])
+            if gia_cheo:
+                nen = replace(nen, low=Decimal("1.09"), close=Decimal("1.09"))
+            nen = replace(nen, available_at=han + (2 if tre else 1) * mau.TICK)
+            return replace(nguon, bars=nguon.bars[:9] + (nen,) + nguon.bars[10:])
+
+        phien = self.phien_hold(sua(bid, bo_bid, False, False), sua(ask, bo_ask, tre_ask, cheo))
+        tam, cu = self.den_tam(phien), self.den_tam(phien)
+        self.nen.now = self.han
+        self.nen.frame = mau.FRAME / 4
+        dau = self.du_lieu_mo(tam, self.han) | dict(costs=self.nen.costs)
+        self.assertTrue(tam.mo_cho(3, **dau).da_gan)
+        tam.gan_nguon_khop(self.nguon_chot("1.2000"))
+        tam.ket_thuc_mo(luc=han, ly_do="Đã đối chiếu")
+        return tam, cu
+
+    def test_tiep_noi_dung_luc_giu_khoa_va_chi_thu_cong(self):
+        from aiomql_engine.phien_replay import LyDoMo
+        from aiomql_engine.autonomous_research_gate import check_research_event
+
+        from aiomql_engine.khop_kich_ban_cho import ket_thuc_khong_khop
+
+        da_dong = []
+
+        def luu(*args, **kwargs):
+            sau = ket_thuc_khong_khop(*args, **kwargs)
+            da_dong.append(sau)
+            return sau
+
+        with patch("aiomql_engine.phien_replay.ket_thuc_khong_khop", side_effect=luu):
+            tam, cu = self.cho_tiep_noi()
+        goc = da_dong[-1]
+        han = gia.at(10)
+        luc = han + mau.TICK
+        with self.chan_nghiep_vu(), patch("aiomql_engine.phien_replay.check_research_event",
+                                         side_effect=AssertionError), patch(
+                "aiomql_engine.phien_replay.run_decision_pipeline", side_effect=AssertionError):
+            for nhanh, moc in ((tam, han), (tam, luc.replace(tzinfo=None)),
+                               (cu, luc), (tam, gia.at(12))):
+                with self.assertRaises(ValueError):
+                    nhanh.tiep_noi(luc=moc)
+            moi = tam.tiep_noi(luc=luc)
+        self.assertEqual((moi.chi_so, moi.moc), (3, self.han))
+        for nhanh in (tam, cu):
+            with self.assertRaises(ValueError):
+                nhanh.tiep_noi(luc=luc)
+            self.assertIs(nhanh.bao_cao(4).ly_do, LyDoMo.DA_KET_THUC_KHONG_KHOP)
+            with self.assertRaises(ValueError):
+                nhanh.ghi_hold(4, **self.tuoi(nhanh, luc))
+        for i, dau in ((3, self.tuoi(moi, luc)), (5, self.tuoi(moi, luc)),
+                       (4, self.tuoi(moi, han)), (4, self.tuoi(cu, luc))):
+            with self.assertRaises(ValueError):
+                moi.kiem_tra(i, **dau)
+        with patch("aiomql_engine.phien_replay.check_research_event", wraps=check_research_event) as cong:
+            self.assertIs(moi.kiem_tra(4, **self.tuoi(moi, luc)).reason, Ma.ELIGIBLE)
+        tam_xet, buoc = cong.call_args.args
+        self.assertEqual(buoc.replay.end_at, luc)
+        self.assertIs(tam_xet.lich_su_khong_khop, goc.lich_su_khong_khop)
+        self.assertEqual(len(tam_xet.lich_su_khong_khop), 2)
+        self.assertEqual(tam_xet.lich_su_khong_khop[-1].cho.capture.policy, self.args["risk_policy"])
+        self.assertEqual(tam_xet.portfolio.balance, goc.portfolio.balance)
+        self.assertEqual(tam_xet.last_settled_horizon, goc.last_settled_horizon)
+        self.assertEqual(tam_xet.latest_considered_close_at, self.han)
+        self.assertEqual(tam_xet.processed_fills, ())
+        self.assertEqual(tam_xet.portfolio.charged_fees, Decimal(0))
+        self.assertIs(tam_xet.risk_health, self.goc.risk_health)
+        self.assertIsNone(tam_xet.pending)
+
+    def test_tiep_noi_khong_lay_nen_sau_bu_khoang_ho_hay_gia_sai(self):
+        for loi in ("bo_bid", "bo_ask", "tre_ask", "cheo"):
+            with self.subTest(loi=loi):
+                tam, _ = self.cho_tiep_noi(**{loi: True})
+                with self.assertRaises(ValueError):
+                    tam.tiep_noi(luc=gia.at(11))
+
+    def test_tiep_noi_dung_moc_open_sau_hold_khi_cong_bo_dung_han(self):
+        han = gia.at(11)
+        self.tham_so["as_of"] = han
+        bid, ask = gia.market(gia.BUY + ("1.1010",) * 3 + ("1.0950",) * 2, cutoff=han)
+        phien = self.phien_hold(replace(self.nguon, bars=bid.bars),
+                                replace(self.nguon, bars=ask.bars, price_basis=ask.price_basis))
+        tam = self.den_tam(phien)
+        ghi = tam.ghi_hold(3, **self.tuoi(tam, self.han))
+        self.nen.now = gia.at(10)
+        self.nen.frame = mau.FRAME / 4
+        dau = self.du_lieu_mo(tam, gia.at(10)) | dict(costs=self.nen.costs)
+        self.assertTrue(tam.mo_cho(4, **dau).da_gan)
+        tam.gan_nguon_khop(self.nguon_chot("1.2000"))
+        tam.ket_thuc_mo(luc=han, ly_do="Đã đối chiếu sau HOLD")
+        moi = tam.tiep_noi(luc=han)
+        self.assertEqual((moi.chi_so, moi.moc), (4, gia.at(10)))
+        self.assertIs(moi.kiem_tra(5, **self.tuoi(moi, han)).reason, Ma.ELIGIBLE)
+        self.assertEqual(tam.lich_su_hold(), (ghi,))
+
+    def test_tiep_noi_khong_nhan_dot_truoc_luc_ket_thuc(self):
+        self.tham_so["as_of"] = gia.at(11)
+        tam, _ = self.mo_de_xem()
+        tam.gan_nguon_khop(self.nguon_chot("1.2000"))
+        tam.ket_thuc_mo(luc=gia.at(10) + mau.TICK, ly_do="Đối chiếu muộn")
+        # Không nhảy qua đợt phút 10 để lấy đợt phút 11.
+        with self.assertRaises(ValueError):
+            tam.tiep_noi(luc=gia.at(11))
+
+    def test_tiep_noi_chi_mot_lan_khi_tranh_chap(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        tam, _ = self.cho_tiep_noi()
+        hen = Barrier(2, timeout=5)
+
+        def thu(ham):
+            hen.wait()
+            try:
+                return ham(luc=gia.at(10) + mau.TICK)
+            except ValueError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as nhom:
+            ket_qua = list(nhom.map(thu, (tam.tiep_noi, tam.tiep_noi)))
+        self.assertEqual(sum(k is not None for k in ket_qua), 1)
+
+    def test_tiep_noi_cam_pending_va_filled(self):
+        for gia_mo, suc_khoe in (("1.1002", RiskHealth.UNKNOWN), ("1.0990", RiskHealth.BREACH)):
+            tam, _ = self.mo_de_xem()
+            tam.gan_nguon_khop(self.nguon_chot(gia_mo))
+            with self.assertRaises(ValueError):
+                tam.tiep_noi(luc=gia.at(10))
+            self.assertIs(tam.chot_khop(**self.dau_vao_chot(tam)).suc_khoe, suc_khoe)
+            with self.assertRaises(ValueError):
+                tam.tiep_noi(luc=gia.at(10))
