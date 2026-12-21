@@ -409,3 +409,24 @@ A65 chọn lần mở nến đầu tiên sau đề xuất trước khi xét th�
 
 Xem trước không đổi mốc, ghi phí, cập nhật danh mục hay giải phóng pending.
 Kết quả không cấp quyền quyết toán. Nếu sau này được duyệt, phải tính lại độc lập.
+
+### Quyết toán OPEN thủ công trong phiên
+
+Gọi `chot_khop` trên nhánh đã gắn OPEN và nguồn thực thi. Không cần xem trước.
+Thao tác không nhận kết quả xem trước, pending, chuỗi giá hoặc tín hiệu thay thế.
+Trên chính khung thực thi, nến phủ lúc đề xuất phải đã công bố tại hạn và đóng
+đúng lúc nến đầu tiên sau đề xuất mở. Thiếu cặp này trả `THIEU_BAO_PHU`, kể cả
+khi xem trước cho FILLED. Đây chỉ là kiểm tra cục bộ trên nguồn đã gắn.
+
+Truyền rõ `luc`, `quan_sat`, `cong_bo` theo UTC với hạn gốc ≤ quan sát ≤ công bố ≤ lúc gọi.
+Truyền `gia_dinh_gia` có sẵn tại hạn hoặc `None`, cùng các đầu vào của `quyet_toan` gồm
+`cong_bo_cong_cu`, `tuoi_gia_toi_da`, `gioi_han` (đúng phạm vi nhánh hoặc `None`),
+`xac_nhan_het_cho` và `nguon_phoi_nhiem`. Không tự suy giá, hạn mức hay thời điểm.
+
+Trước hạn không gọi A65. Từ hạn gốc, tính lại theo A65, A66 và A77 khi đủ điều kiện.
+Nến đầu công bố muộn vẫn được A65 xét trước nến sau. NO_FILL, thiếu nguồn hoặc lỗi
+giữ pending và mốc, không tự thử lại. Chỉ `DA_GHI_NHAN` kết thúc phiên với một
+giao dịch và phí theo A66 tại hạn gốc. Mốc nến giữ nguyên. Biên nhận phân biệt
+kết quả A77 với sức khỏe controller. UNKNOWN hoặc BREACH vẫn giữ kế toán.
+Không cấp lại KNOWN kể cả khi nằm trong giới hạn. Không xử lý bước mới sau khi ghi.
+Khóa chỉ chống ghi trùng trong cùng phiên bộ nhớ.

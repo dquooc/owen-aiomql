@@ -1,6 +1,6 @@
 # Bàn giao hiện hành
 
-Cập nhật 2026-12-21 13:13 UTC · A78, replay offline.
+Cập nhật 2026-12-21 13:16 UTC · A78, replay offline.
 Nhánh `development/owen-a78-offline` · [PR 10](https://github.com/dquooc/owen-aiomql/pull/10) đang nháp.
 
 ## Mốc đã nghiệm thu
@@ -13,5 +13,6 @@ Xem trước A65 không ghi sổ, tính phí vào danh mục hoặc giải phón
 ## Giới hạn và bước tiếp
 
 - Nguồn lưu trữ không chứng minh tính đầy đủ. Không dùng kết quả xem trước làm bằng chứng.
-- Tiếp theo là quyết toán thủ công theo Q02–Q04, tính lại độc lập trong bộ nhớ phiên.
+- [OWE-41](TASKS.md#owe-41) · REVIEW · `work-owe41` từ `96ff273`. Quyết toán thủ công theo Q02–Q04,
+  ghi FILLED một lần rồi khóa phiên. 73/73 ca chọn lọc đạt (7 mới). Chờ Dots duyệt, chưa công bố.
 - Giữ chốt UNKNOWN và BREACH, không cấp lại KNOWN hoặc gửi lệnh.

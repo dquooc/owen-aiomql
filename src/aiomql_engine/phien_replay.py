@@ -21,11 +21,13 @@ from .autonomous_plans import DecisionKey, PlanDisposition, PlanReason, TradeAct
 from .autonomous_research_gate import (
     ResearchEvent, ResearchGateReason, ResearchGateResult, ResearchGateStatus, check_research_event,
 )
-from .autonomous_state import AutonomousState, PendingScenario
+from .autonomous_state import AutonomousState, PendingScenario, RiskHealth
 from .dot_cong_bo import ghi_dot_cong_bo
 from .historical_bars import HistoricalSeries, HistoricalView, PriceBasis
 from .khop_kich_ban_cho import ket_thuc_khong_khop, mo_phong_khop
-from .simulated_portfolio import PortfolioScope, PortfolioSnapshot
+from .post_fill_risk import PostFillRiskLimits, PostFillRiskStatus
+from .quyet_toan_mo_phong import LyDo, quyet_toan
+from .simulated_portfolio import PortfolioScope, PortfolioSnapshot, ValuationMark
 from .strategy_signals import Signal, SignalReason, SmaCrossoverParameters
 
 
@@ -97,6 +99,39 @@ class XemTruocKhop:
     han: datetime
 
 
+class ThieuBangChung(StrEnum):
+    THIEU_NGUON = "THIEU_NGUON"
+    THIEU_BAO_PHU = "THIEU_BAO_PHU"
+
+
+@dataclass(frozen=True, slots=True)
+class BienNhanChot:
+    ly_do: LyDo | FillReason | ThieuBangChung
+    han: datetime | None = None
+    suc_khoe: RiskHealth | None = None
+    rui_ro: PostFillRiskStatus | None = None
+
+
+def _du_bao_phu(cho, chuoi):
+    # Không lọc theo công bố. A65 tự xét thời điểm công bố của nến sau.
+    for i, nen in enumerate(chuoi.bars):
+        if nen.open_at > cho.proposed_at:
+            if i == 0:
+                return False
+            truoc = chuoi.bars[i - 1]
+            return (truoc.open_at <= cho.proposed_at < truoc.close_at == nen.open_at
+                    and truoc.available_at <= cho.settlement_horizon)
+    return False
+
+
+def _ly_do_khoa(trang_thai):
+    if trang_thai.pending is not None:
+        return ResearchGateReason.PENDING_SCENARIO
+    if trang_thai.risk_health is RiskHealth.BREACH:
+        return ResearchGateReason.RISK_BREACH
+    return ResearchGateReason.RISK_UNKNOWN
+
+
 @dataclass(frozen=True, slots=True)
 class SauKetThuc:
     pham_vi: PortfolioScope
@@ -109,6 +144,7 @@ class SauKetThuc:
     mo_cho: Callable[..., KetQuaMo] | None = None
     gan_nguon_khop: Callable[[HistoricalSeries], None] | None = None
     xem_khop: Callable[..., XemTruocKhop] | None = None
+    chot_khop: Callable[..., BienNhanChot] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,7 +335,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
         def kiem_tra(i, *, danh_muc, quan_sat, cong_bo, considered_at):
             with khoa_ghi:
                 if dang_mo is not None:
-                    return ResearchGateResult(ResearchGateStatus.DEFER, ResearchGateReason.PENDING_SCENARIO)
+                    return ResearchGateResult(ResearchGateStatus.DEFER, _ly_do_khoa(dang_mo[1]))
                 if cac_hold and type(i) is int and 0 < i <= cac_hold[-1].chi_so:
                     return ResearchGateResult(ResearchGateStatus.SKIP, ResearchGateReason.DUPLICATE_OR_OLDER_CLOSE)
                 tam, buoc = chuan_bi(i, danh_muc=danh_muc, quan_sat=quan_sat,
@@ -343,7 +379,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
             """Đọc hai mã trên cùng ảnh chụp, không ghi mốc hay cấp quyền."""
             with khoa_ghi:
                 if dang_mo is not None:
-                    return BaoCaoBuoc(TrangThaiBuoc.BI_CHAN, ResearchGateReason.PENDING_SCENARIO)
+                    return BaoCaoBuoc(TrangThaiBuoc.BI_CHAN, _ly_do_khoa(dang_mo[1]))
                 if cac_hold and type(i) is int and 0 < i <= cac_hold[-1].chi_so:
                     return BaoCaoBuoc(TrangThaiBuoc.BI_CHAN, ResearchGateReason.DUPLICATE_OR_OLDER_CLOSE)
                 try:
@@ -427,7 +463,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
             with khoa_ghi:
                 if dang_mo is not None:
                     chi_so, trang_thai = dang_mo
-                    return KetQuaMo(ResearchGateReason.PENDING_SCENARIO, chi_so, trang_thai.latest_considered_close_at)
+                    return KetQuaMo(_ly_do_khoa(trang_thai), chi_so, trang_thai.latest_considered_close_at)
                 try:
                     return xet_mo(i, **du_lieu)
                 except (ValueError, TypeError, AttributeError, ArithmeticError):
@@ -435,6 +471,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
 
         def cho_hien_tai():
             _can(dang_mo is not None and nhanh_chinh is nhanh)
+            _can(dang_mo[1].pending is not None)
             return dang_mo[1].pending
 
         def gan_nguon_khop(chuoi):
@@ -466,9 +503,62 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                 kq = mo_phong_khop(cho, nguon_khop, luc=luc)
                 return XemTruocKhop(kq.status, kq.reason, han_khop)
 
+        def chot_khop(*, luc, quan_sat, cong_bo, gia_dinh_gia, cong_bo_cong_cu,
+                      tuoi_gia_toi_da, gioi_han, xac_nhan_het_cho, nguon_phoi_nhiem):
+            """Tính lại từ nguồn riêng và đóng phiên sau một lần ghi sổ thành công."""
+            nonlocal dang_mo
+            with khoa_ghi:
+                if dang_mo is None or nhanh_chinh is not nhanh or dang_mo[1].pending is None:
+                    return BienNhanChot(LyDo.KHONG_CO_CHO)
+                chi_so, goc_mo = dang_mo
+                cho = goc_mo.pending
+                han_goc = cho.settlement_horizon
+                if not _utc(luc) or luc < cho.proposed_at:
+                    return BienNhanChot(LyDo.SAI_THOI_DIEM)
+                if luc < han_goc:
+                    return BienNhanChot(LyDo.CHUA_DEN_HAN)
+                if nguon_khop is None:
+                    return BienNhanChot(ThieuBangChung.THIEU_NGUON)
+                if not _du_bao_phu(cho, nguon_khop):
+                    return BienNhanChot(ThieuBangChung.THIEU_BAO_PHU)
+                if (not all(_utc(t) for t in (quan_sat, cong_bo, cong_bo_cong_cu))
+                        or not han_goc <= quan_sat <= cong_bo <= luc
+                        or not goc_mo.portfolio.scope.instrument.observed_at <= cong_bo_cong_cu <= luc):
+                    return BienNhanChot(LyDo.SAI_THOI_DIEM)
+                if gia_dinh_gia is not None and (
+                    type(gia_dinh_gia) is not ValuationMark or not _utc(gia_dinh_gia.available_at)
+                    or gia_dinh_gia.available_at > han_goc
+                ):
+                    return BienNhanChot(LyDo.DU_LIEU_SAI)
+                if gioi_han is not None and (
+                    type(gioi_han) is not PostFillRiskLimits or gioi_han.scope is not pham_vi
+                    or _exact(pham_vi) != _exact(goc_mo.portfolio.scope)
+                    or not all(_utc(t) for t in (gioi_han.observed_at, gioi_han.available_at, gioi_han.valid_until))
+                    or not gioi_han.observed_at <= gioi_han.available_at <= min(luc, gioi_han.valid_until)
+                ):
+                    return BienNhanChot(LyDo.DU_LIEU_SAI)
+                if (type(nguon_phoi_nhiem) is not str or not nguon_phoi_nhiem.strip()
+                        or nguon_phoi_nhiem != nguon_phoi_nhiem.strip()
+                        or (xac_nhan_het_cho is not None and type(xac_nhan_het_cho) is not bool)):
+                    return BienNhanChot(LyDo.DU_LIEU_SAI)
+
+                kq = quyet_toan(
+                    goc_mo, nguon_khop, luc=luc, quan_sat=quan_sat, cong_bo=cong_bo,
+                    gia_dinh_gia=gia_dinh_gia, cong_bo_cong_cu=cong_bo_cong_cu,
+                    tuoi_gia_toi_da=tuoi_gia_toi_da, gioi_han=gioi_han,
+                    xac_nhan_het_cho=xac_nhan_het_cho, nguon_phoi_nhiem=nguon_phoi_nhiem,
+                )
+                if kq.ly_do is not LyDo.DA_GHI_NHAN:
+                    return BienNhanChot(kq.ly_do)
+                sau = kq.trang_thai
+                # Giữ chỉ số để mọi nhánh cũ tiếp tục bị khóa sau khi pending đã được xóa.
+                bien_nhan = BienNhanChot(kq.ly_do, han_goc, sau.risk_health, kq.rui_ro.status)
+                dang_mo = (chi_so, deepcopy(sau))
+                return bien_nhan
+
         if cau_hinh:
             return SauKetThuc(pham_vi, deepcopy(lich_su), ghi_dau, kiem_tra, ghi_hold,
-                               lich_su_hold, bao_cao, mo_cho, gan_nguon_khop, xem_khop)
+                               lich_su_hold, bao_cao, mo_cho, gan_nguon_khop, xem_khop, chot_khop)
         return SauKetThuc(pham_vi, lich_su, ghi_dau, kiem_tra)
 
     return PhienReplay(bid, event, gan_cho)

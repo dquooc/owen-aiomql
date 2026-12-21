@@ -852,3 +852,187 @@ class KiemTraPhien(unittest.TestCase):
         self.assertIs(kq.ly_do, self.nen.api.FillReason.PRICE_IMPROVEMENT_UNSUPPORTED)
         self.assertIs(tam.mo_cho(3).ly_do, Ma.PENDING_SCENARIO)
         self.assertEqual(tam.xem_khop(luc=gia.at(11)), kq)
+
+    def dau_vao_chot(self, tam):
+        from aiomql_engine.post_fill_risk import PostFillRiskLimits
+        han = gia.at(10)
+        return dict(luc=han, quan_sat=han, cong_bo=han, gia_dinh_gia=None,
+                    cong_bo_cong_cu=tam.pham_vi.instrument.observed_at, tuoi_gia_toi_da=mau.FRAME,
+                    gioi_han=PostFillRiskLimits(scope=tam.pham_vi, max_total_risk=Decimal("500"),
+                                               max_opening_risk=Decimal("500"), observed_at=han,
+                                               available_at=han, valid_until=gia.at(12)),
+                    xac_nhan_het_cho=True, nguon_phoi_nhiem="synthetic exposure")
+
+    def nguon_chot(self, gia_mo="1.1002"):
+        # Hai nến 15 giây liền kề và một nến hoàn toàn sau hạn.
+        return self.nen.series(("1.1000", gia_mo, "2.0000"), offsets=(0, 1, 5), basis=khop.PriceBasis.BID)
+
+    def test_chot_tre_khong_can_xem_truoc_va_khoa_moi_nhanh(self):
+        from aiomql_engine.quyet_toan_mo_phong import quyet_toan, LyDo
+        tam, cu = self.mo_de_xem()
+        chuoi = self.nguon_chot()
+        tam.gan_nguon_khop(chuoi)
+        han = gia.at(10)
+        dau = self.dau_vao_chot(tam) | dict(quan_sat=han + mau.TICK, cong_bo=han + 2*mau.TICK,
+                                          luc=han + 3*mau.TICK)
+        ket_qua = []
+
+        def tinh(*args, **kwargs):
+            kq = quyet_toan(*args, **kwargs)
+            ket_qua.append(kq)
+            return kq
+
+        with patch("aiomql_engine.phien_replay.quyet_toan", side_effect=tinh) as goi:
+            self.assertIs(cu.chot_khop(**dau).ly_do, LyDo.KHONG_CO_CHO)
+            bien_nhan = tam.chot_khop(**dau)
+            self.assertIs(tam.chot_khop(**dau).ly_do, LyDo.KHONG_CO_CHO)
+            goi.assert_called_once()
+        truoc = goi.call_args.args[0]
+        sau = ket_qua[0].trang_thai
+        self.assertIs(bien_nhan.ly_do, LyDo.DA_GHI_NHAN)
+        self.assertIs(bien_nhan.suc_khoe, RiskHealth.UNKNOWN)
+        self.assertEqual(sau.last_settled_horizon, han)
+        self.assertEqual(sau.portfolio.as_of, han)
+        self.assertEqual((sau.portfolio_observed_at, sau.portfolio_available_at, sau.as_of),
+                         (dau["quan_sat"], dau["cong_bo"], dau["luc"]))
+        self.assertEqual(sau.latest_considered_close_at, self.han)
+        self.assertEqual(sau.lich_su_khong_khop, truoc.lich_su_khong_khop)
+        self.assertIsNone(sau.pending)
+        giao_dich, = sau.processed_fills
+        self.assertIs(giao_dich.outcome.intent, truoc.pending.intent)
+        self.assertIs(giao_dich.outcome.costs, truoc.pending.costs)
+        self.assertEqual(giao_dich.outcome.fill.source_open_price, Decimal("1.1002"))
+        self.assertEqual(sau.portfolio.charged_fees, Decimal("1.25"))
+        self.assertEqual(sau.portfolio.balance, truoc.portfolio.balance - Decimal("1.25"))
+        for nhanh in (tam, cu):
+            self.assertIs(nhanh.mo_cho(3).ly_do, Ma.RISK_UNKNOWN)
+            self.assertIs(nhanh.bao_cao(4).ly_do, Ma.RISK_UNKNOWN)
+            self.assertIs(nhanh.kiem_tra(4, **self.tuoi(nhanh, han)).reason, Ma.RISK_UNKNOWN)
+            with self.assertRaises(ValueError):
+                nhanh.ghi_hold(4, **self.tuoi(nhanh, han))
+            with self.assertRaises(ValueError):
+                nhanh.gan_nguon_khop(chuoi)
+            with self.assertRaises(ValueError):
+                nhanh.xem_khop(luc=han)
+
+    def test_chot_tu_choi_nguon_thieu_khoang_hoac_nen_truoc_tre(self):
+        for cach in ("thieu", "ho", "tre"):
+            tam, _ = self.mo_de_xem()
+            chuoi = self.nguon_chot()
+            a, b, c = chuoi.bars
+            if cach == "thieu":
+                doan = (b, c)
+            elif cach == "ho":
+                doan = (a, replace(b, open_at=b.close_at, close_at=b.close_at + self.nen.frame,
+                                   available_at=b.close_at + self.nen.frame), c)
+            else:
+                doan = (replace(a, available_at=gia.at(11)), b, c)
+            tam.gan_nguon_khop(replace(chuoi, bars=doan))
+            xem = tam.xem_khop(luc=gia.at(10))
+            self.assertIs(xem.trang_thai, self.nen.api.FillStatus.FILLED)
+            with patch("aiomql_engine.simulated_portfolio.account_portfolio", side_effect=AssertionError):
+                self.assertEqual(tam.chot_khop(**self.dau_vao_chot(tam)).ly_do.value, "THIEU_BAO_PHU")
+            self.assertIs(tam.mo_cho(3).ly_do, Ma.PENDING_SCENARIO)
+
+    def test_chot_chua_den_han_va_du_lieu_sai_giu_pending(self):
+        from aiomql_engine.simulated_portfolio import ValuationMark
+        tam, cu = self.mo_de_xem()
+        dau = self.dau_vao_chot(tam)
+        han = dau["luc"]
+        self.assertEqual(tam.chot_khop(**dau).ly_do.value, "THIEU_NGUON")
+        tam.gan_nguon_khop(self.nguon_chot())
+        xem = tam.xem_khop(luc=han)
+        gia_tre = ValuationMark(symbol="EURUSD", price_basis=khop.PriceBasis.ASK, price=Decimal("1.1001"),
+                                 observed_at=han, available_at=han + mau.TICK, provenance="synthetic")
+        with patch("aiomql_engine.simulated_fills.simulate_fill", side_effect=AssertionError), patch(
+            "aiomql_engine.simulated_portfolio.account_portfolio", side_effect=AssertionError
+        ):
+            som = tam.chot_khop(**(dau | dict(luc=han - mau.TICK)))
+            self.assertEqual(som.ly_do.value, "CHUA_DEN_HAN")
+            for sai in (dict(luc=han.replace(tzinfo=None)), dict(quan_sat=han - mau.TICK),
+                         dict(cong_bo=han + mau.TICK), dict(gia_dinh_gia=gia_tre),
+                         dict(gioi_han=replace(dau["gioi_han"], scope=cu.pham_vi)),
+                         dict(nguon_phoi_nhiem=""), dict(xac_nhan_het_cho=1)):
+                with self.subTest(truong=list(sai)):
+                    self.assertNotEqual(tam.chot_khop(**(dau | sai)).ly_do.value, "DA_GHI_NHAN")
+            for them in (dict(xem=xem), dict(chuoi=self.nguon_chot()), dict(goc=None)):
+                with self.assertRaises(TypeError):
+                    tam.chot_khop(**dau, **them)
+        self.assertEqual(tam.xem_khop(luc=han), xem)
+        self.assertEqual(tam.chot_khop(**dau).ly_do.value, "DA_GHI_NHAN")
+
+    def test_chot_khong_bo_qua_nen_muon_hoac_no_fill(self):
+        for tre in (True, False):
+            tam, _ = self.mo_de_xem()
+            han = gia.at(10)
+            chuoi = self.nen.series(("1.1000", "1.1002" if tre else "1.2000", "1.0990"),
+                                    basis=khop.PriceBasis.BID, available={1: han + mau.TICK} if tre else {})
+            tam.gan_nguon_khop(chuoi)
+            dau = self.dau_vao_chot(tam) | dict(luc=gia.at(11))
+            with patch("aiomql_engine.simulated_portfolio.account_portfolio", side_effect=AssertionError):
+                kq = tam.chot_khop(**dau)
+            ma = self.nen.api.FillReason
+            self.assertIs(kq.ly_do, ma.EVIDENCE_UNAVAILABLE if tre else ma.PRICE_IMPROVEMENT_UNSUPPORTED)
+            self.assertIs(tam.mo_cho(3).ly_do, Ma.PENDING_SCENARIO)
+            self.assertEqual(tam.lich_su_hold(), ())
+
+    def test_chot_dong_thoi_tinh_lai_va_giu_breach(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from aiomql_engine import quyet_toan_mo_phong as qt
+        tam, _ = self.mo_de_xem()
+        tam.gan_nguon_khop(self.nguon_chot("1.0990"))
+        dau = self.dau_vao_chot(tam)
+        tam.xem_khop(luc=gia.at(10))
+        hen = Barrier(2, timeout=5)
+        alias = tam.chot_khop
+
+        def thu(ham):
+            hen.wait()
+            return ham(**dau)
+
+        with patch("aiomql_engine.simulated_fills.simulate_fill", wraps=self.nen.api.simulate_fill) as a65, patch(
+            "aiomql_engine.simulated_portfolio.account_portfolio", wraps=account_portfolio
+        ) as a66, patch.object(qt, "assess_post_fill_risk", wraps=qt.assess_post_fill_risk) as a77:
+            with ThreadPoolExecutor(max_workers=2) as nhom:
+                kq = list(nhom.map(thu, (alias, tam.chot_khop)))
+            for ham in (a65, a66, a77):
+                ham.assert_called_once()
+        self.assertCountEqual([k.ly_do for k in kq], [qt.LyDo.DA_GHI_NHAN, qt.LyDo.KHONG_CO_CHO])
+        self.assertIs(tam.mo_cho(4).ly_do, Ma.RISK_BREACH)
+        self.assertEqual(len(a77.call_args.kwargs["snapshot"].processed_fills), 1)
+
+    def test_chot_gia_cu_hoac_trong_gioi_han_deu_khong_cap_known(self):
+        from aiomql_engine.post_fill_risk import PostFillRiskStatus
+        from aiomql_engine.simulated_portfolio import ValuationMark
+        han = gia.at(10)
+        for luc_gia, du_kien in ((han, PostFillRiskStatus.WITHIN_DECLARED_MODEL),
+                                 (han - mau.TICK, PostFillRiskStatus.UNKNOWN)):
+            tam, _ = self.mo_de_xem()
+            tam.gan_nguon_khop(self.nguon_chot())
+            gia_mark = ValuationMark(symbol="EURUSD", price_basis=khop.PriceBasis.ASK,
+                                     price=Decimal("1.1001"), observed_at=luc_gia,
+                                     available_at=han, provenance="synthetic mark")
+            dau = self.dau_vao_chot(tam) | dict(gia_dinh_gia=gia_mark, tuoi_gia_toi_da=mau.TICK * 0)
+            kq = tam.chot_khop(**dau)
+            self.assertIs(kq.rui_ro, du_kien)
+            self.assertIs(kq.suc_khoe, RiskHealth.UNKNOWN)
+            self.assertIs(tam.mo_cho(4).ly_do, Ma.RISK_UNKNOWN)
+
+    def test_chot_ho_tro_de_xuat_giua_nen_va_cam_tai_tao_cho(self):
+        phien = self.phien_hold(*self.nguon_hold("1.1000"))
+        cho = self.tao_cho(phien)
+        dang = phien.gan_cho(cho)
+        sau = dang.ket_thuc(cho, self.chuoi, luc=self.han, ly_do="Đối chiếu")
+        tam = sau.ghi_dau(1).ghi_dau(2)
+        self.assertTrue(tam.mo_cho(3, **self.du_lieu_mo(tam, self.han)).da_gan)
+        self.nen.now = self.han - mau.TICK
+        self.nen.frame = mau.FRAME / 4
+        tam.gan_nguon_khop(self.nguon_chot())
+        self.assertEqual(tam.chot_khop(**self.dau_vao_chot(tam)).ly_do.value, "DA_GHI_NHAN")
+        with self.assertRaises(ValueError):
+            phien.gan_cho(cho)
+        with self.assertRaises(ValueError):
+            dang.ket_thuc(cho, self.chuoi, luc=self.han, ly_do="Đối chiếu")
+        with self.assertRaises(ValueError):
+            sau.ghi_dau(1)

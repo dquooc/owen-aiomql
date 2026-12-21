@@ -27,6 +27,13 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
   HANDOFF 28/50 dòng, 53 liên kết tương đối và 5 neo hợp lệ. Git theo dõi đủ, không bỏ qua tệp.
   Kiểm tra diff đạt. Không chạy test chương trình vì chỉ đổi tài liệu.
 
+## OWE-41
+
+- REVIEW · Ưu tiên 1 · Sau OWE-40, Q02–Q04 · `work-owe41` từ `96ff27361f591d267a38e40d90115050b973097e`.
+- Tính lại từ nguồn của phiên, chỉ ghi FILLED một lần rồi khóa phiên. Giữ pending khi chưa đủ căn cứ.
+- `src/aiomql_engine/phien_replay.py`, `tests/offline/test_phien_replay.py`, `docs/autonomous_plans.md`,
+  `_ai/{TASKS,HANDOFF}.md`. Đạt 73/73 ca chọn lọc (7 mới). Chờ Dots duyệt diff và log.
+
 ## OWE-39
 
 - DONE · Ưu tiên 1 · Sau OWE-38 · `work-owe39` từ `d942a383a3864e392e860f60527798c9f7bbcbb3`.
