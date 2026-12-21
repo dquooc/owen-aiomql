@@ -29,7 +29,7 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 
 ## OWE-47
 
-- REVIEW · Ưu tiên 1 · Sau OWE-46 · `work-owe47` từ `f4758692aa2e013d72526d22c8c45adc4640f4fb`.
+- DONE · `a29bb1d` · Ưu tiên 1 · Sau OWE-46 · `work-owe47` từ `f4758692aa2e013d72526d22c8c45adc4640f4fb`.
 - `tests/offline/test_phien_replay.py` và `_ai/{TASKS,HANDOFF}.md`. Đạt 1/1 ca chọn lọc
   `test_dot_lien_ke_cong_bo_sau_q05_van_bi_khoa`. BID và ASK có đợt kế tiếp sau Q05,
   cả hai nhánh vẫn bị khóa. Chỉ kiểm tra lịch công bố và phản hồi công khai.
