@@ -333,7 +333,7 @@ của phiên phẳng có sẵn `KNOWN`, mỗi lần dùng danh mục tươi cùn
 - Ghi thêm bước 3 cho nến cũ, giữ mốc phút 8. Thử bước 4 lúc phút 9 cho
   `ALLOW / ELIGIBLE`. Cổng chỉ trả kết quả, không tiêu thụ bước 4, mở giao dịch hay cấp lại `KNOWN`.
 
-### Ghi thủ công một HOLD trong phiên mới (OWE-33)
+### Ghi thủ công từng HOLD trong phiên mới (OWE-33)
 
 Dùng `tao_phien_hold` với nguồn BID, ASK và chính sách tường minh ngay khi tạo phiên.
 Giá ASK tại lúc gắn phải khớp tham chiếu của đề xuất mở. Sau NO_FILL thủ công và
@@ -343,8 +343,13 @@ adapter xác nhận `HOLD_SIGNAL`, `HOLD`, `NO_ACTION` trên đúng quyết đ�
 A75.1 trả HOLD sớm nên phiên kiểm riêng sự liên tục của BID và giá tham chiếu.
 `NO_CANDIDATE` của pipeline không đủ chứng minh HOLD.
 
-Biên nhận giữ khóa, mốc cũ và mới, thời điểm xét, lý do và lịch sử ghi dấu.
-Các nhánh cùng phiên dùng chung một lượt ghi thành công trong bộ nhớ. Dữ liệu sai,
-bước bị chặn, non-HOLD hoặc gọi trùng gây lỗi và không tiến mốc. Chưa xử lý bước
-sau biên nhận. Cổng đọc vẫn xét ảnh chụp cũ. Không có bảo đảm giữa các phiên hay
-tiến trình, lưu bền, cấp lại KNOWN hoặc tự động giao dịch.
+Mỗi lần thành công, phiên lưu chỉ số, khóa, mốc cũ và mới, thời điểm xét, lý do
+và lịch sử ghi dấu. `lich_su_hold()` trả bản sao. Biên nhận cuối trong phiên xác định
+mốc chính thức cho cổng và lần ghi tiếp theo. Bước đã dùng trả `DUPLICATE_OR_OLDER_CLOSE`.
+Chỉ nhánh ghi HOLD đầu tiên được tiếp tục, từng bước liền kề, với danh mục tươi
+đúng phạm vi và quan sát không trước lần xét vừa ghi. Adapter kiểm cổng một lần khi ghi.
+
+Các nhánh cùng phiên dùng chung khóa trong bộ nhớ. Ghi trùng, sai dữ liệu, bị chặn
+hoặc non-HOLD đều bị từ chối và giữ mốc. Không xuất trạng thái controller, không
+tự chạy bước mới, cấp lại KNOWN hay tạo giao dịch. Không lưu bền hoặc chống trùng
+giữa các phiên hay tiến trình.

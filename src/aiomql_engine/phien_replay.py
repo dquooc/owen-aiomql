@@ -52,6 +52,7 @@ class SauKetThuc:
     ghi_dau: Callable[[int], "SauKetThuc"]
     kiem_tra: Callable[..., ResearchGateResult]
     ghi_hold: Callable[..., BienNhanHold] | None = None
+    lich_su_hold: Callable[[], tuple[BienNhanHold, ...]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +88,7 @@ def tao_phien_hold(
     as_of: datetime, nguon_ask: HistoricalSeries, entry_policy: EntryEligibilityPolicy,
     stop_policy: FixedStopPolicy, max_exit_signal_age: timedelta,
 ) -> PhienReplay:
-    """Giữ riêng ASK và chính sách cho một lần ghi HOLD sau khi kết thúc thủ công."""
+    """Giữ riêng ASK và chính sách để ghi từng HOLD sau khi kết thúc thủ công."""
     _can(type(nguon_ask) is HistoricalSeries and nguon_ask.price_basis is PriceBasis.ASK
          and type(nguon) is HistoricalSeries and nguon_ask.symbol == nguon.symbol
          and nguon_ask.timeframe == nguon.timeframe and type(entry_policy) is EntryEligibilityPolicy
@@ -115,7 +116,13 @@ def _kiem_tra_gia(bid, ask, chinh_sach, luc_xet, toi_thieu):
 
 def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
     khoa_ghi = Lock()
-    da_ghi = None
+    cac_hold: list[BienNhanHold] = []
+    nhanh_chinh = None
+
+    def lich_su_hold():
+        with khoa_ghi:
+            return deepcopy(tuple(cac_hold))
+
     _can(type(goc) is AutonomousState and goc.pending is None and not goc.lich_su_khong_khop
          and not goc.processed_fills and goc.last_settled_horizon is None
          and goc.latest_considered_close_at is None and goc.simulation_only is True
@@ -152,6 +159,11 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
     ban_goc = _exact((goc, event, bid))
 
     def gan_cho(cho):
+        with khoa_ghi:
+            _can(not cac_hold)
+            return gan_ban_dau(cho)
+
+    def gan_ban_dau(cho):
         _can(type(cho) is PendingScenario and _exact((goc, event, bid)) == ban_goc)
         if cau_hinh:
             gia_dau = cau_hinh[0].view(as_of=bat_dau).bars
@@ -161,9 +173,11 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
         da_gan = _exact(dang)
 
         def ket_thuc(yeu_cau, chuoi, *, luc, ly_do):
-            _can(yeu_cau is cho and _exact(dang) == da_gan and _utc(luc) and luc <= as_of)
-            moi = ket_thuc_khong_khop(dang, chuoi, cho=cho, luc=luc, ly_do=ly_do)
-            return sau_ket_thuc(deepcopy(moi), deepcopy(moi.portfolio.scope), ())
+            with khoa_ghi:
+                _can(not cac_hold)
+                _can(yeu_cau is cho and _exact(dang) == da_gan and _utc(luc) and luc <= as_of)
+                moi = ket_thuc_khong_khop(dang, chuoi, cho=cho, luc=luc, ly_do=ly_do)
+                return sau_ket_thuc(deepcopy(moi), deepcopy(moi.portfolio.scope), ())
 
         return DangCho(ket_thuc)
 
@@ -171,7 +185,14 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
         han = moi.lich_su_khong_khop[-1].luc
         moc = lich_su[-1].moc_sau if lich_su else moi.latest_considered_close_at
 
+        nhanh = object()
+
         def ghi_dau(i):
+            with khoa_ghi:
+                _can(not cac_hold)
+                return ghi_buoc_cu(i)
+
+        def ghi_buoc_cu(i):
             _can(type(i) is int and i == len(lich_su) + 1 and i < len(cac_dot))
             dot = cac_dot[i]
             _can(dot.luc < han and cac_dot[i - 1].moc_moi_nhat == moc
@@ -190,35 +211,42 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                  and _utc(quan_sat) and _utc(cong_bo)
                  and han <= quan_sat <= cong_bo <= considered_at <= as_of
                  and han <= cac_dot[i].luc <= considered_at)
+            _can(not cac_hold or nhanh_chinh is nhanh)
+            truoc = cac_hold[-1] if cac_hold else None
+            moc_xet = truoc.moc_sau if truoc else moc
+            chi_so = truoc.chi_so if truoc else len(lich_su)
+            _can(truoc is None or (i > chi_so and quan_sat >= truoc.luc_xet))
             # Nếu thiếu cả đoạn, tiền nhiệm vẫn có thể trùng mốc dù nến không liền nhau.
-            if cac_dot[i - 1].moc_moi_nhat == moc:
-                _can(cac_dot[i].cac_moc_dong == (moc + nguon.timeframe,))
+            if cac_dot[i - 1].moc_moi_nhat == moc_xet:
+                _can(cac_dot[i].cac_moc_dong == (moc_xet + nguon.timeframe,))
             _can(type(danh_muc) is PortfolioSnapshot and danh_muc.scope is pham_vi
                  and _exact(pham_vi) == _exact(moi.portfolio.scope)
                  and danh_muc.processed_fills == moi.processed_fills and danh_muc.as_of == considered_at)
             # Chỉ cổng nhìn thấy trạng thái tạm. Giữ toàn bộ lịch sử và mức rủi ro cũ.
             tam = replace(moi, portfolio=danh_muc, portfolio_observed_at=quan_sat,
-                          portfolio_available_at=cong_bo, as_of=considered_at, latest_considered_close_at=moc)
+                          portfolio_available_at=cong_bo, as_of=considered_at, latest_considered_close_at=moc_xet)
             # Hai đợt công bố khác nhau có thể cùng mốc đóng khi nến cũ đến trễ.
-            if i != len(lich_su) + 1:
+            if i != chi_so + 1:
                 return tam, None
             return tam, su_kien(i, considered_at)
 
         def kiem_tra(i, *, danh_muc, quan_sat, cong_bo, considered_at):
-            tam, buoc = chuan_bi(i, danh_muc=danh_muc, quan_sat=quan_sat,
-                                 cong_bo=cong_bo, considered_at=considered_at)
-            if buoc is None:
-                return ResearchGateResult(ResearchGateStatus.DEFER, ResearchGateReason.MISSING_PREDECESSOR)
-            return check_research_event(tam, buoc)
+            with khoa_ghi:
+                if cac_hold and type(i) is int and 0 < i <= cac_hold[-1].chi_so:
+                    return ResearchGateResult(ResearchGateStatus.SKIP, ResearchGateReason.DUPLICATE_OR_OLDER_CLOSE)
+                tam, buoc = chuan_bi(i, danh_muc=danh_muc, quan_sat=quan_sat,
+                                     cong_bo=cong_bo, considered_at=considered_at)
+                if buoc is None:
+                    return ResearchGateResult(ResearchGateStatus.DEFER, ResearchGateReason.MISSING_PREDECESSOR)
+                return check_research_event(tam, buoc)
 
         def ghi_hold(i, **du_lieu):
-            # Chốt nằm ở phiên gốc để mọi nhánh ghi dấu dùng chung một lần ghi.
-            nonlocal da_ghi
+            # Nhánh ghi thành công đầu tiên giữ quyền tiến mốc của phiên.
+            nonlocal nhanh_chinh
             with khoa_ghi:
-                _can(da_ghi is None)
                 tam, buoc = chuan_bi(i, **du_lieu)
-                _can(buoc is not None and tam.verified_flat
-                     and check_research_event(tam, buoc).status is ResearchGateStatus.ALLOW
+                # Adapter kiểm tra cổng trước khi lập kế hoạch.
+                _can(buoc is not None and tam.verified_flat and tam.portfolio.equity is not None
                      and tam.portfolio.equity > 0)
                 tin = buoc.replay.steps[i].decision
                 _can(tin.signal is Signal.HOLD and tin.reason is SignalReason.NO_CROSSOVER)
@@ -236,12 +264,15 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                      and ke_hoach is not None and ke_hoach.research is tin and ke_hoach.key is buoc.key
                      and ke_hoach.disposition is PlanDisposition.HOLD and ke_hoach.reason is PlanReason.NO_ACTION
                      and ke_hoach.candidate is None)
-                da_ghi = BienNhanHold(i, moc, tin.decision_at, buoc.key, buoc.considered_at,
-                                      ke_hoach.reason, kq.reason, lich_su)
-                return da_ghi
+                dau = BienNhanHold(i, tam.latest_considered_close_at, tin.decision_at, buoc.key,
+                                   buoc.considered_at, ke_hoach.reason, kq.reason, lich_su)
+                ban_sao = deepcopy(dau)
+                cac_hold.append(dau)
+                nhanh_chinh = nhanh
+                return ban_sao
 
         if cau_hinh:
-            return SauKetThuc(pham_vi, deepcopy(lich_su), ghi_dau, kiem_tra, ghi_hold)
+            return SauKetThuc(pham_vi, deepcopy(lich_su), ghi_dau, kiem_tra, ghi_hold, lich_su_hold)
         return SauKetThuc(pham_vi, lich_su, ghi_dau, kiem_tra)
 
     return PhienReplay(bid, event, gan_cho)

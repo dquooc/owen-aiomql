@@ -366,3 +366,81 @@ class KiemTraPhien(unittest.TestCase):
             with patch(diem_goi, return_value=sai), self.assertRaises(ValueError):
                 tam.ghi_hold(3, **self.tuoi(tam, self.han))
         self.assertEqual(tam.ghi_hold(3, **self.tuoi(tam, self.han)).chi_so, 3)
+
+    def test_hai_hold_cap_nhat_con_tro_va_chan_nhanh_cu(self):
+        phien = self.phien_hold(*self.nguon_hold())
+        cho = self.tao_cho(phien)
+        dang = phien.gan_cho(cho)
+        bay = dang.ket_thuc(cho, self.chuoi, luc=self.han, ly_do="Đối chiếu").ghi_dau(1)
+        tam, cu, khac = bay.ghi_dau(2), bay.ghi_dau(2), self.den_tam(phien)
+        chin = self.tuoi(tam, self.han)
+        muoi = self.tuoi(tam, gia.at(10))
+        doc = tam.kiem_tra
+        self.assertIs(doc(4, **muoi).reason, Ma.MISSING_PREDECESSOR)
+        with patch("aiomql_engine.phien_replay.check_research_event", side_effect=AssertionError), patch(
+            "aiomql_engine.autonomous_candidate_adapter.check_research_event",
+            wraps=mau.pipeline.check_research_event,
+        ) as cong_adapter:
+            dau = tam.ghi_hold(3, **chin)
+        cong_adapter.assert_called_once()
+        with self.assertRaises(ValueError):
+            phien.gan_cho(cho)
+        with self.assertRaises(ValueError):
+            dang.ket_thuc(cho, self.chuoi, luc=self.han, ly_do="Đối chiếu")
+        self.assertIs(doc(3, **chin).reason, Ma.DUPLICATE_OR_OLDER_CLOSE)
+        for nhanh in (cu, khac):
+            self.assertIs(nhanh.kiem_tra(3, **self.tuoi(nhanh, self.han)).reason, Ma.DUPLICATE_OR_OLDER_CLOSE)
+            with self.assertRaises(ValueError):
+                nhanh.ghi_hold(4, **self.tuoi(nhanh, gia.at(10)))
+        with self.assertRaises(ValueError):
+            bay.ghi_dau(2)
+        with self.assertRaises(ValueError):
+            tam.ghi_hold(4, **chin)
+        with self.assertRaises(ValueError):
+            tam.ghi_hold(4, **self.tuoi(khac, gia.at(10)))
+        self.assertEqual(tam.lich_su_hold(), (dau,))
+        with patch("aiomql_engine.phien_replay.check_research_event",
+                   wraps=mau.pipeline.check_research_event) as cong:
+            self.assertIs(doc(4, **muoi).reason, Ma.ELIGIBLE)
+        self.assertEqual(cong.call_args.args[0].latest_considered_close_at, self.han)
+        sau = tam.ghi_hold(4, **muoi)
+        self.assertEqual((sau.moc_truoc, sau.moc_sau), (self.han, gia.at(10)))
+        self.assertEqual(tam.lich_su_hold(), (dau, sau))
+        object.__setattr__(sau, "moc_sau", self.han)
+        self.assertEqual(tam.lich_su_hold()[-1].moc_sau, gia.at(10))
+        self.assertIs(doc(4, **muoi).reason, Ma.DUPLICATE_OR_OLDER_CLOSE)
+
+    def test_hai_luong_chi_ghi_mot_hold(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        tam = self.den_tam(self.phien_hold(*self.nguon_hold()))
+        dau = self.tuoi(tam, self.han)
+        hen = Barrier(2, timeout=5)
+
+        def thu_ghi():
+            hen.wait()
+            try:
+                return tam.ghi_hold(3, **dau)
+            except ValueError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as nhom:
+            luot = [nhom.submit(thu_ghi) for _ in range(2)]
+            ket_qua = [lan.result() for lan in luot]
+        self.assertEqual(ket_qua.count(None), 1)
+        self.assertEqual(tam.lich_su_hold(), tuple(k for k in ket_qua if k is not None))
+
+    def test_hold_khong_lui_quan_sat_hoac_tien_moc_khi_cong_chan(self):
+        tam = self.den_tam(self.phien_hold(*self.nguon_hold()))
+        muoi = self.tuoi(tam, gia.at(10))
+        dau = tam.ghi_hold(3, **muoi)
+        with self.assertRaises(ValueError):
+            tam.ghi_hold(4, **(muoi | dict(quan_sat=self.han)))
+        chan = replace(tam.kiem_tra(4, **muoi), status=mau.pipeline.ResearchGateStatus.DEFER,
+                       reason=Ma.RISK_UNKNOWN)
+        with patch("aiomql_engine.autonomous_candidate_adapter.check_research_event", return_value=chan):
+            with self.assertRaises(ValueError):
+                tam.ghi_hold(4, **muoi)
+        self.assertEqual(tam.lich_su_hold(), (dau,))
+        self.assertIs(tam.kiem_tra(4, **muoi).reason, Ma.ELIGIBLE)
