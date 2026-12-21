@@ -29,10 +29,11 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 
 ## OWE-35
 
-- REVIEW · Ưu tiên 1 · Sau OWE-34 · `work-owe35` từ `4ff68512844def038aa0941d2f061eebbeb19336`.
+- DONE · Ưu tiên 1 · Sau OWE-34 · `work-owe35` từ `4ff68512844def038aa0941d2f061eebbeb19336`.
 - Báo lý do trên cùng ảnh chụp, không trả kế hoạch, không tiêu thụ bước hay gọi đánh giá rủi ro.
 - `src/aiomql_engine/phien_replay.py`, `tests/offline/test_phien_replay.py`, `docs/autonomous_plans.md`,
-  `_ai/{TASKS,HANDOFF}.md`. Đạt 58/58 ca chọn lọc (3 mới), chờ Dots duyệt diff và log.
+  `_ai/{TASKS,HANDOFF}.md`. Đạt 58/58 ca chọn lọc (3 mới, 55 trùng đợt trước).
+  Dots duyệt diff và log của `2a8ea23ada64de323f8952122fa80b75db3a8cd6`.
 
 ## OWE-33
 
