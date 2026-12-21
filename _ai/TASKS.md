@@ -28,6 +28,12 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
   HANDOFF 28/50 dòng, 53 liên kết tương đối và 5 neo hợp lệ. Git theo dõi đủ, không bỏ qua tệp.
   Kiểm tra diff đạt. Không chạy test chương trình vì chỉ đổi tài liệu.
 
+## OWE-56
+
+- REVIEW · Sau OWE-55 · `docs/owe56` từ `67bb3e3229234de6ef26c3db30408157fcb43a0c`.
+- `docs/autonomous_plans.md` và `_ai/{TASKS,HANDOFF}.md`. Ví dụ Q11/Q12 phân biệt kiểm cổng
+  và ghi một HOLD. Đối chiếu API, ca đã chạy, liên kết và diff. Không chạy lại test.
+
 ## OWE-54
 
 - DONE · `1c4c979` · Ưu tiên 1 · Q12 gỡ chặn HOLD trên Q11. Nhánh `work-owe54`

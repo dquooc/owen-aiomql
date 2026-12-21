@@ -443,6 +443,40 @@ FILLED, lý do khác, thiếu căn cứ hoặc thao tác lặp bị từ chối 
 Không tự thử lại. Thao tác dùng chung khóa với `chot_khop`, giữ danh mục, phí,
 lịch sử, mốc nến, mốc quyết toán và rủi ro hiện có. Không ghi giao dịch.
 
-Phiên kết thúc. `bao_cao` và `mo_cho` báo `DA_KET_THUC_KHONG_KHOP`.
+Trên nhánh cũ, `bao_cao` và `mo_cho` báo `DA_KET_THUC_KHONG_KHOP`.
 `kiem_tra` từ chối bằng `ValueError` vì cổng lõi không có mã kết thúc phiên này.
-Không xét bước mới, kể cả qua nhánh cũ. Khóa chỉ có hiệu lực trong bộ nhớ phiên.
+Nhánh cũ không xét bước mới. Khóa chỉ có hiệu lực trong bộ nhớ phiên.
+
+### Q11 và Q12 — Ghi một HOLD sau NO_FILL đã xác minh
+
+Trong [dữ liệu giả của ca Q12](../tests/offline/test_phien_replay.py#L1313-L1339),
+`self.cho_tiep_noi()` đã gọi `ket_thuc_mo` thành công ở phút 10. Đợt BID và ASK
+liền kề được công bố một nhịp sau đó. Ví dụ dưới đây dùng các hàm của lớp kiểm thử.
+
+```python
+from aiomql_engine.autonomous_research_gate import ResearchGateStatus
+
+tam, _ = self.cho_tiep_noi()
+luc = gia.at(10) + mau.TICK
+moi = tam.tiep_noi(luc=luc)  # Chỉ cấp một lần, không xét tín hiệu.
+dau = self.tuoi(moi, luc + mau.TICK)
+assert moi.kiem_tra(4, **dau).status is ResearchGateStatus.ALLOW
+assert moi.con_tro == (3, gia.at(9))
+
+# Thao tác thủ công riêng, chỉ thành công khi Q09 xác nhận HOLD.
+dau_ghi = moi.ghi_hold(4, **dau)
+assert moi.hold_da_ghi() == dau_ghi
+assert moi.con_tro == (4, gia.at(10))
+```
+
+`kiem_tra` chỉ đọc. Ngay cả BUY cũng có thể qua cổng. `ghi_hold` kiểm lại danh mục
+Q05, thời điểm và bằng chứng. Khi thành công, biên nhận ghi `NO_ACTION` và
+`HOLD_SIGNAL`. Gọi ghi lần hai bị từ chối. Không có OPEN kế tiếp hay phục hồi
+xuyên tiến trình. Nhánh cũ vẫn khóa.
+
+Để tái hiện [ca ghi HOLD](../tests/offline/test_phien_replay.py#L1530-L1572),
+chạy từ gốc kho trong môi trường offline đã chặn mạng bằng seccomp.
+
+```sh
+PYTHONPATH=src:tests/offline python3.13 -B -S -m unittest -v test_phien_replay.KiemTraPhien.test_q12_ghi_mot_hold_dung_moc_va_ly_do
+```

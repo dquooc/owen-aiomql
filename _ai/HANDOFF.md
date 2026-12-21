@@ -13,4 +13,5 @@ Q12 cho ghi một HOLD thủ công trên nhánh Q11 theo Q09, giữ khóa cũ, d
 
 - Xử lý bước sau HOLD của Q12 cần Quốc duyệt riêng. Chưa có OPEN kế tiếp.
 - Phục hồi phiên xuyên tiến trình vẫn cần phê duyệt kiến trúc.
-- Tài liệu kỹ thuật còn thiếu ví dụ dùng Q11 và Q12 sau khi kết thúc OPEN không khớp.
+- [OWE-56](TASKS.md#owe-56) · REVIEW · `docs/owe56` từ `67bb3e3`. Đã thêm ví dụ Q11/Q12.
+  Chỉ kiểm tra tài liệu, chưa công bố. Chờ Dots duyệt diff và log.
