@@ -75,10 +75,10 @@ class AutonomousIntentResult:
     broker_execution_authorized: bool = field(init=False, default=False)
 
 
-def build_autonomous_intent(capture: CapturedRiskAssessment) -> AutonomousIntentResult | None:
-    """Return an intent only for an intact, approved assessment capture."""
+def _hop_le(capture: CapturedRiskAssessment) -> bool:
+    """Kiểm tra phê duyệt và đối chiếu dữ liệu gốc trước khi dùng."""
     if type(capture) is not CapturedRiskAssessment:
-        return None
+        return False
     assessment = capture.assessment
     candidate = capture.candidate
     if (type(assessment) is not RiskBridgeResult
@@ -86,11 +86,44 @@ def build_autonomous_intent(capture: CapturedRiskAssessment) -> AutonomousIntent
             or assessment.approved_candidate is not candidate
             or assessment.simulation_only is not True
             or assessment.broker_execution_authorized is not False):
-        return None
+        return False
 
+    return type(capture._input_snapshot) is tuple and _binding(capture) == capture._input_snapshot
+
+
+def _khop_intent(capture: CapturedRiskAssessment, result: AutonomousIntentResult) -> bool:
+    """Đối chiếu intent đã qua A64 với đầu vào và quyết định gốc."""
+    if not _hop_le(capture):
+        return False
+    candidate = capture.candidate
+    assessment = capture.assessment
+    risk = assessment.risk_decision
+    evidence = result.intent.evidence
+    if (type(candidate) is not TradeCandidate or type(risk) is not RiskDecision
+            or result.candidate is not candidate or result.risk_decision is not risk
+            or result.simulation_only is not True or result.broker_execution_authorized is not False):
+        return False
+
+    # A64 đã ràng buộc đề xuất với bằng chứng, kể cả khối lượng và thời điểm.
+    return _exact((
+        evidence.trade, evidence.account, evidence.instrument, evidence.policy,
+        evidence.proposed_at, evidence.price_assumptions_at, evidence.volume_units,
+        evidence.research_provenance, evidence.proposal_provenance, evidence.risk_decision,
+        evidence.trade.decision,
+    )) == _exact((
+        candidate.trade, assessment.effective_account, capture.instrument, capture.policy,
+        risk.assessed_at, candidate.proposed_at, candidate.portfolio_before.scope.volume_units,
+        capture.research_provenance, candidate.provenance, risk, candidate.research,
+    ))
+
+
+def build_autonomous_intent(capture: CapturedRiskAssessment) -> AutonomousIntentResult | None:
+    """Return an intent only for an intact, approved assessment capture."""
     try:
-        if _binding(capture) != capture._input_snapshot:
+        if not _hop_le(capture):
             return None
+        assessment = capture.assessment
+        candidate = capture.candidate
         risk = assessment.risk_decision
         volume_units = candidate.portfolio_before.scope.volume_units
         evidence = SimulationRiskEvidence(

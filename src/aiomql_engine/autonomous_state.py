@@ -7,9 +7,9 @@ from enum import StrEnum
 from .autonomous_intent_bridge import (
     AutonomousIntentResult,
     CapturedRiskAssessment,
-    build_autonomous_intent,
+    _khop_intent,
 )
-from .autonomous_plans import TradeAction, TradeCandidate, _exact
+from .autonomous_plans import TradeAction, TradeCandidate
 from .historical_bars import PriceBasis
 from .simulated_fills import ExecutionPriceModel, FillCostPolicy, FillWindow, _policy_reason
 from .simulated_intents import SimulatedOrderIntent
@@ -63,17 +63,13 @@ class PendingScenario:
         _utc(self.proposed_at)
         _utc(self.settlement_horizon)
 
-        # Reproduce the A64 binding from the recorded A77.2c capture. The
-        # supplied intent and original risk decision remain the stored records.
-        expected = build_autonomous_intent(self.capture)
-        _require(expected is not None)
-        _require(self.candidate is expected.candidate
-                 and self.intent_result.risk_decision is expected.risk_decision
-                 and self.intent_result.simulation_only is True
-                 and self.intent_result.broker_execution_authorized is False)
+        # Xác minh trực tiếp intent đã lưu, không tạo lại đề xuất.
         _require(type(self.intent) is SimulatedOrderIntent)
-        _require(_exact(self.intent) == _exact(expected.intent))
-        SimulatedOrderIntent.__post_init__(self.intent)
+        try:
+            SimulatedOrderIntent.__post_init__(self.intent)
+            _require(_khop_intent(self.capture, self.intent_result))
+        except (AttributeError, TypeError, ArithmeticError) as exc:
+            raise ValueError("Dữ liệu kịch bản không hợp lệ.") from exc
         _utc(self.candidate.portfolio_observed_at)
         _utc(self.candidate.portfolio_available_at)
 
