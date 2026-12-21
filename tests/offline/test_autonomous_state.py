@@ -207,3 +207,60 @@ class AutonomousStateTests(unittest.TestCase):
             state = self.state(pending=replace(pending))
         self.assertFalse(state.broker_execution_authorized)
         self.assertIs(state.pending.intent, pending.intent)
+
+    def test_chi_xac_minh_a64_mot_lan(self):
+        from aiomql_engine import autonomous_intent_bridge as bridge
+        from aiomql_engine import autonomous_state as state
+        from aiomql_engine import simulated_intents as intents
+
+        pending = self.scenario()
+        for ten, tao in (("PendingScenario", lambda: replace(pending)),
+                         ("AutonomousState", lambda: self.state(pending=pending))):
+            with (
+                self.subTest(duong=ten),
+                patch.object(state, "build_autonomous_intent", create=True,
+                             wraps=bridge.build_autonomous_intent) as tao_cu,
+                patch.object(bridge, "build_autonomous_intent", wraps=bridge.build_autonomous_intent) as tao_moi,
+                patch.object(bridge, "build_simulated_intent", wraps=bridge.build_simulated_intent) as tao_a64,
+                patch.object(intents, "evaluate_risk", wraps=intents.evaluate_risk) as danh_gia,
+            ):
+                tao()
+                self.assertEqual((tao_cu.call_count + tao_moi.call_count, tao_a64.call_count,
+                                  danh_gia.call_count), (0, 0, 1))
+
+    def test_tu_choi_intent_hop_le_khac_nguon(self):
+        pending = self.scenario()
+        khac = replace(pending.capture, research_provenance="nguon-khac")
+        intent = build_autonomous_intent(khac).intent
+        with self.assertRaises(ValueError):
+            replace(pending, intent_result=replace(pending.intent_result, intent=intent))
+
+    def test_tu_choi_bang_chung_va_quyet_dinh_bi_doi(self):
+        pending = self.scenario()
+        result = pending.intent_result
+        with self.assertRaises(ValueError):
+            replace(pending, intent_result=replace(result, risk_decision=copy(result.risk_decision)))
+        volume = pending.intent.volume
+        object.__setattr__(pending.intent.proposal, "volume", volume.quantize(Decimal("0.00000000")))
+        with self.assertRaises(ValueError):
+            replace(pending)
+        pending = self.scenario()
+        object.__setattr__(pending.intent.evidence, "proposal_provenance", "gia")
+        with self.assertRaises(ValueError):
+            self.state(pending=pending)
+
+    def test_tu_choi_sai_cau_truc_va_co_mo_phong(self):
+        pending = self.scenario()
+        for obj, field, value in (
+            (pending.intent_result, "simulation_only", 1),
+            (pending.intent_result, "broker_execution_authorized", True),
+            (pending.capture, "assessment", object()),
+            (pending.capture, "_input_snapshot", ()),
+            (pending.intent, "evidence", None),
+        ):
+            with self.subTest(truong=field):
+                original = getattr(obj, field)
+                object.__setattr__(obj, field, value)
+                with self.assertRaises(ValueError):
+                    replace(pending)
+                object.__setattr__(obj, field, original)

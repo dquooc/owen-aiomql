@@ -7,11 +7,12 @@ from enum import StrEnum
 from .autonomous_intent_bridge import (
     AutonomousIntentResult,
     CapturedRiskAssessment,
-    build_autonomous_intent,
+    _khop_intent,
 )
-from .autonomous_plans import TradeAction, TradeCandidate, _exact
-from .historical_bars import PriceBasis
+from .autonomous_plans import TradeAction, TradeCandidate
+from .historical_bars import HistoricalSeries, PriceBasis
 from .simulated_fills import ExecutionPriceModel, FillCostPolicy, FillWindow, _policy_reason
+from . import simulated_fills as a65
 from .simulated_intents import SimulatedOrderIntent
 from .simulated_portfolio import AccountingAction, AccountingFill, PortfolioSnapshot, ValuationStatus
 
@@ -63,17 +64,13 @@ class PendingScenario:
         _utc(self.proposed_at)
         _utc(self.settlement_horizon)
 
-        # Reproduce the A64 binding from the recorded A77.2c capture. The
-        # supplied intent and original risk decision remain the stored records.
-        expected = build_autonomous_intent(self.capture)
-        _require(expected is not None)
-        _require(self.candidate is expected.candidate
-                 and self.intent_result.risk_decision is expected.risk_decision
-                 and self.intent_result.simulation_only is True
-                 and self.intent_result.broker_execution_authorized is False)
+        # Xác minh trực tiếp intent đã lưu, không tạo lại đề xuất.
         _require(type(self.intent) is SimulatedOrderIntent)
-        _require(_exact(self.intent) == _exact(expected.intent))
-        SimulatedOrderIntent.__post_init__(self.intent)
+        try:
+            SimulatedOrderIntent.__post_init__(self.intent)
+            _require(_khop_intent(self.capture, self.intent_result))
+        except (AttributeError, TypeError, ArithmeticError) as exc:
+            raise ValueError("Dữ liệu kịch bản không hợp lệ.") from exc
         _utc(self.candidate.portfolio_observed_at)
         _utc(self.candidate.portfolio_available_at)
 
@@ -101,6 +98,31 @@ class PendingScenario:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class DauVetKhongKhop:
+    """Hai nến chứng minh nến đầu sau đề xuất và kết quả tại hạn gốc."""
+
+    cho: PendingScenario
+    luc: datetime
+    ly_do: str
+    bang_chung: HistoricalSeries
+    ly_do_a65: a65.FillReason = field(init=False)
+
+    def __post_init__(self) -> None:
+        _utc(self.luc)
+        _require(type(self.ly_do) is str and bool(self.ly_do.strip()))
+        _require(type(self.cho) is PendingScenario and type(self.bang_chung) is HistoricalSeries)
+        cho = self.cho
+        _require(self.luc >= cho.settlement_horizon)
+        ket_qua = a65.simulate_fill(cho.intent, self.bang_chung, window=cho.window, costs=cho.costs)
+        _require(ket_qua.status is a65.FillStatus.NO_FILL
+                 and ket_qua.reason is a65.FillReason.PRICE_IMPROVEMENT_UNSUPPORTED)
+        truoc, sau = self.bang_chung.bars
+        _require(truoc.open_at <= cho.proposed_at < sau.open_at == truoc.close_at)
+        _require(truoc.available_at <= cho.settlement_horizon)
+        object.__setattr__(self, "ly_do_a65", ket_qua.reason)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class AutonomousState:
     """One logical controller snapshot. A66 owns the authoritative fill ledger."""
 
@@ -116,6 +138,7 @@ class AutonomousState:
     as_of: datetime
     provenance: str
     pending: PendingScenario | None = None
+    lich_su_khong_khop: tuple[DauVetKhongKhop, ...] = ()
     schema_version: int = field(init=False, default=1)
     simulation_only: bool = field(init=False, default=True)
     broker_execution_authorized: bool = field(init=False, default=False)
@@ -153,10 +176,26 @@ class AutonomousState:
         if portfolio.mark is not None:
             _require(portfolio.mark.available_at <= self.portfolio_observed_at)
 
+        _require(type(self.lich_su_khong_khop) is tuple)
+        lan_truoc = None
+        for dau in self.lich_su_khong_khop:
+            _require(type(dau) is DauVetKhongKhop and dau.luc <= self.as_of)
+            ung_vien = dau.cho.candidate
+            _require(ung_vien.key.run_scope == self.run_scope and ung_vien.key.symbol == self.symbol
+                     and ung_vien.portfolio_before.scope == portfolio.scope)
+            _require(latest is not None and ung_vien.key.latest_close_at <= latest)
+            if lan_truoc is not None:
+                _require(lan_truoc.luc <= dau.cho.proposed_at
+                         and lan_truoc.cho.candidate.key.latest_close_at < ung_vien.key.latest_close_at)
+            lan_truoc = dau
+
         if self.pending is not None:
             _require(type(self.pending) is PendingScenario)
             PendingScenario.__post_init__(self.pending)
             candidate = self.pending.candidate
+            if lan_truoc is not None:
+                _require(lan_truoc.luc <= self.pending.proposed_at
+                         and lan_truoc.cho.candidate.key.latest_close_at < candidate.key.latest_close_at)
             _require(candidate.key.run_scope == self.run_scope and candidate.portfolio_before is portfolio)
             _require(candidate.portfolio_observed_at == self.portfolio_observed_at
                      and candidate.portfolio_available_at == self.portfolio_available_at)

@@ -166,7 +166,7 @@ class AutonomousResearchGateTests(unittest.TestCase):
             patch("socket.socket", side_effect=forbidden),
             patch("sqlite3.connect", side_effect=forbidden),
             patch("aiomql_engine.causal_replay.evaluate_sma_crossover", side_effect=forbidden),
-            patch("aiomql_engine.autonomous_state.build_autonomous_intent", side_effect=forbidden),
+            patch("aiomql_engine.autonomous_intent_bridge.build_autonomous_intent", side_effect=forbidden),
             patch("aiomql_engine.simulated_fills.simulate_fill", side_effect=forbidden),
             patch("aiomql_engine.simulated_portfolio.account_portfolio", side_effect=forbidden),
         ):

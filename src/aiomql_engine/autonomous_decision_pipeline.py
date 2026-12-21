@@ -1,6 +1,6 @@
 """Revalidate an A78.3a candidate and produce an offline A64 intent."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from decimal import DecimalException
 from enum import StrEnum
@@ -8,18 +8,20 @@ from enum import StrEnum
 from .autonomous_account_state import SimulationRiskBudget, derive_account_state
 from .autonomous_candidate_adapter import CandidateAdapterReason, CandidateAdapterResult, adapt_research_event
 from .autonomous_intent_bridge import AutonomousIntentResult, CapturedRiskAssessment, build_autonomous_intent
-from .autonomous_plans import PlanDecision, PlanDisposition, TradeCandidate, _exact
-from .autonomous_research_gate import ResearchEvent, ResearchGateResult, ResearchGateStatus
+from .autonomous_plans import PlanDecision, PlanDisposition, TradeAction, TradeCandidate, _exact
+from .autonomous_research_gate import ResearchEvent, ResearchGateResult, ResearchGateStatus, check_research_event
 from .autonomous_risk_bridge import RiskBridgeReason
-from .autonomous_state import AutonomousState, RiskHealth
+from .autonomous_state import AutonomousState, PendingScenario, RiskHealth
 from .entry_eligibility import EntryEligibilityPolicy
 from .entry_stop_pricing import FixedStopPolicy
 from .historical_bars import HistoricalView
 from .risk_evaluation import InstrumentRiskMetadata, RiskDecision, RiskPolicy, RiskStatus
+from .simulated_fills import FillCostPolicy, FillWindow
+from .simulated_portfolio import AccountingAction
 from .simulated_intents import SimulatedOrderIntent
 from .simulation_exposure import ExposureAssessment
 
-__all__ = ["DecisionPipelineReason", "DecisionPipelineResult", "run_decision_pipeline"]
+__all__ = ["DecisionPipelineReason", "DecisionPipelineResult", "run_decision_pipeline", "tao_kich_ban_cho", "gan_kich_ban_cho"]
 
 
 class DecisionPipelineReason(StrEnum):
@@ -127,3 +129,64 @@ def run_decision_pipeline(
     if intent_result is None:
         return DecisionPipelineResult(reason=reason.INTENT_REJECTED, capture=capture)
     return DecisionPipelineResult(reason=reason.INTENT_CREATED, capture=capture, intent_result=intent_result)
+
+
+def tao_kich_ban_cho(
+    state: AutonomousState, result: DecisionPipelineResult, *, window: FillWindow, costs: FillCostPolicy,
+) -> PendingScenario | None:
+    """Tạo kịch bản chờ tại thời điểm quyết định, giữ nguyên trạng thái trước quyết định."""
+    if (type(state) is not AutonomousState or state.pending is not None
+            or state.risk_health is not RiskHealth.KNOWN
+            or state.simulation_only is not True or state.broker_execution_authorized is not False
+            or type(result) is not DecisionPipelineResult or result.reason is not DecisionPipelineReason.INTENT_CREATED
+            or result.simulation_only is not True or result.broker_execution_authorized is not False
+            or type(result.capture) is not CapturedRiskAssessment
+            or type(result.intent_result) is not AutonomousIntentResult
+            or type(window) is not FillWindow or type(costs) is not FillCostPolicy):
+        return None
+
+    try:
+        AutonomousState.__post_init__(state)
+        candidate = result.capture.candidate
+        if (type(candidate) is not TradeCandidate or candidate.portfolio_before is not state.portfolio
+                or candidate.key.run_scope != state.run_scope or candidate.proposed_at != state.as_of
+                or candidate.portfolio_observed_at != state.portfolio_observed_at
+                or candidate.portfolio_available_at != state.portfolio_available_at
+                or (state.latest_considered_close_at is not None
+                    and candidate.key.latest_close_at <= state.latest_considered_close_at)):
+            return None
+        if candidate.action is TradeAction.CLOSE_FULL:
+            action = AccountingAction.CLOSE
+        elif candidate.action is TradeAction.OPEN_LONG or candidate.action is TradeAction.OPEN_SHORT:
+            action = AccountingAction.OPEN
+        else:
+            return None
+
+        # PendingScenario kiểm tra liên kết A64, cửa sổ và chi phí mô phỏng.
+        return PendingScenario(
+            capture=result.capture, intent_result=result.intent_result, window=window, costs=costs,
+            accounting_action=action, proposed_at=candidate.proposed_at, settlement_horizon=window.end_at,
+        )
+    except (ValueError, TypeError, AttributeError, DecimalException, OverflowError):
+        return None
+
+
+def gan_kich_ban_cho(
+    state: AutonomousState, pending: PendingScenario | None, *, event: ResearchEvent,
+) -> AutonomousState:
+    """Gắn kịch bản đã tạo và ghi nhận nến cùng lúc nếu sự kiện vẫn hợp lệ."""
+    if type(state) is not AutonomousState or state.pending is not None or type(pending) is not PendingScenario:
+        return state
+    try:
+        if check_research_event(state, event).status is not ResearchGateStatus.ALLOW:
+            return state
+        candidate = pending.candidate
+        step = event.replay.steps[event.step_index]
+        if (candidate.key is not event.key or candidate.research is not step.decision
+                or pending.proposed_at != event.considered_at):
+            return state
+
+        # Hàm khởi tạo trạng thái xác minh lại pending và bằng chứng A64.
+        return replace(state, pending=pending, latest_considered_close_at=event.key.latest_close_at)
+    except (ValueError, TypeError, AttributeError, DecimalException, OverflowError):
+        return state

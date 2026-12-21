@@ -131,10 +131,14 @@ Hypothetical profitability grants no execution authorization.
 All prices, units, conversion, costs and provenance below are caller-supplied synthetic
 assumptions. Research values demonstrate the SMA crossover, not an economic price feed.
 
+Ở phút thứ 6, báo cáo chỉ tính các nến nghiên cứu đã công bố đến mốc đó.
+Khoảng trống không đủ để kết luận thiếu dữ liệu. Hàm giữ nguyên đầu vào.
+
 ~~~python
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 from aiomql_engine.historical_bars import HistoricalBar, HistoricalSeries, PriceBasis
+from aiomql_engine.kiem_tra_lich_su import kiem_tra_lich_su
 from aiomql_engine.strategy_signals import SmaCrossoverParameters, evaluate_sma_crossover
 from aiomql_engine.risk_evaluation import (
     AccountRiskSnapshot, InstrumentRiskMetadata, LossModel, ProposedTradeRisk, RiskPolicy,
@@ -159,6 +163,9 @@ def bar(n, value, basis):
 
 research = HistoricalSeries(symbol="EURUSD", timeframe=frame, price_basis=PriceBasis.BID,
     bars=tuple(bar(n, str(v), PriceBasis.BID) for n, v in enumerate((5,4,3,2,1,9))))
+bao_cao = kiem_tra_lich_su(research, as_of=at(6))
+assert bao_cao.so_nen == 6
+assert bao_cao.khoang_trong == ()
 parameters = SmaCrossoverParameters(short_window=3, long_window=5)
 decision = evaluate_sma_crossover(research.view(as_of=at(6)), parameters)
 instrument = InstrumentRiskMetadata(symbol="EURUSD", price_basis=PriceBasis.BID,

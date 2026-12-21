@@ -200,6 +200,31 @@ class OfflineBacktestTests(unittest.TestCase):
         self.assertEqual((result.final_portfolio.balance,result.final_portfolio.charged_fees),(D("10000"),D("0")))
         self.assertIsNone(result.final_portfolio.position)
 
+    def test_hai_open_doc_lap_chi_thu_phi_lan_khop(self):
+        # Cả hai kế hoạch đã có trước khi chạy, với hai cửa sổ riêng.
+        nguon = self.research()
+        dau = self.plan(nguon, decision_minute=6, fee="3.50")
+        dau = replace(dau, execution_series=replace(dau.execution_series, bars=()))
+        sau = self.plan(nguon, decision_minute=9, fee="1.25")
+        kq = self.run_backtest(nguon, (dau, sau))
+        mot, hai = kq.scenarios
+        self.assertEqual((mot.action, hai.action), (AccountingAction.OPEN, AccountingAction.OPEN))
+        self.assertEqual((mot.decision.signal, hai.decision.signal), (Signal.BUY, Signal.SELL))
+        self.assertEqual((kq.intent_count, kq.no_fill_count, kq.filled_count), (2, 1, 1))
+        self.assertEqual(mot.fill_outcome.reason, "NO_ELIGIBLE_BAR")
+        self.assertEqual(mot.portfolio_after.as_of, self.at(8))
+        self.assertEqual(hai.portfolio_before.as_of, self.at(9))
+        for so in (mot.portfolio_after, hai.portfolio_before):
+            self.assertEqual((so.processed_fills, so.charged_fees, so.balance), ((), D("0"), D("10000")))
+            self.assertIsNone(so.position)
+        self.assertEqual(hai.fill_outcome.status, "FILLED")
+        self.assertEqual(hai.fill_outcome.fill.execution_at, self.at(10))
+        self.assertEqual(hai.portfolio_after.as_of, self.at(11))
+        for so in (hai.portfolio_after, kq.final_portfolio):
+            giao_dich, = so.processed_fills
+            self.assertEqual(giao_dich.outcome, hai.fill_outcome)
+            self.assertEqual((so.charged_fees, so.balance), (D("1.25"), D("9998.75")))
+
     def test_quote_outside_horizon_does_not_fall_back_or_change_cash(self):
         series=self.research()
         plan=self.plan(series)

@@ -128,3 +128,17 @@ trading transport, data acquisition, scheduling or persistence. Existing readine
 schema v1 and false authorization flags are unchanged; READY remains unreachable.
 Main, A60/A61 and production behavior remain untouched. Full regression is deferred
 to the controlled integration checkpoint.
+
+## OWE-25 — Đối chiếu lịch công bố offline
+
+Khi còn giữ chuỗi nghiên cứu gốc của lần chạy, dùng
+`dot_cong_bo.ghi_dot_cong_bo(nguon, start_at=..., as_of=...)` để đọc các
+đợt công bố trong khoảng UTC gồm cả hai đầu. Nến đã có trước khoảng
+được tính vào tổng. Nến đến trễ thuộc đợt công bố thực tế của nó.
+
+`khop_lich_cong_bo(nguon, replay, parameters=..., start_at=..., as_of=...)`
+so lịch với toàn bộ replay của đúng khoảng và tham số do bên tạo cung cấp.
+Kết quả khớp chỉ xác nhận các mốc, số lượng và phạm vi mà A62 biểu diễn.
+Không thể dùng nó để chứng minh giá, tín hiệu, nguồn đầy đủ hay cùng lần
+chạy. A67 không giữ chuỗi gốc trong kết quả. Hàm chưa nối vào controller
+và không cho phép tiến mốc nến từ replay cũ.

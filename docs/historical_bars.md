@@ -124,3 +124,17 @@ causal invariance, immutability, provenance, future-data containment and resourc
 isolation in a fresh interpreter. Run with the repository's Python 3.13+
 interpreter using -S -B, src and tests/offline on PYTHONPATH, and a fresh working
 directory. Existing retained database fixtures are outside the test inputs.
+
+## Kiểm tra khoảng trống trước khi backtest offline
+
+Gọi `kiem_tra_lich_su(chuoi, as_of=moc_utc)` trong `aiomql_engine.kiem_tra_lich_su`.
+Báo cáo đếm các nến đã đóng và đã công bố đến hết mốc UTC theo
+`HistoricalSeries.view`. Mỗi phần tử của `khoang_trong` ghi mốc đóng nến trước
+và mốc mở nến sau nếu hai nến khả dụng liên tiếp cách nhau một khoảng dương.
+`tong_thoi_luong` cộng các khoảng này, không tính phần ngoài hai nến biên.
+
+Khoảng trống có thể do nghỉ giao dịch, nến chưa công bố hoặc dữ liệu thiếu.
+Hàm không suy đoán lịch, tạo lưới nến hay nội suy. Ví dụ, một khoảng trống
+có thể biến mất đúng lúc nến ở giữa được công bố. `do_tre_lon_nhat` là giá trị
+lớn nhất của `available_at - close_at` trên các nến khả dụng. Giá trị này bằng
+`None` khi chưa có nến và bằng 0 khi mọi nến đều công bố ngay lúc đóng.
