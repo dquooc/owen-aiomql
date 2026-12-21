@@ -29,13 +29,13 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 
 ## OWE-51
 
-- REVIEW · Ưu tiên 1 · `work-owe51` từ `9b99dd9934e7b41f98bd6d53fee140762b820ce7`.
+- DONE · `b6f8821` · Ưu tiên 1 · `work-owe51` từ `9b99dd9934e7b41f98bd6d53fee140762b820ce7`.
 - `tests/offline/test_offline_backtest.py` và `_ai/{TASKS,HANDOFF}.md`. A67 đạt 57/57 (1 mới).
   Hai OPEN khai báo trước, chỉ lần khớp thứ hai ghi sổ và tính phí.
 
 ## OWE-52
 
-- REVIEW · Ưu tiên 1 · `work-owe52` từ `b6f882147a1d2fd0390c9393152793e61ffa38ec`.
+- DONE · `c250974` · Ưu tiên 1 · `work-owe52` từ `b6f882147a1d2fd0390c9393152793e61ffa38ec`.
 - `tests/offline/test_phien_replay.py` và `_ai/{TASKS,HANDOFF}.md`. Phiên replay đạt 64/64 (1 mới).
   Hai cách tạo phiên từ chối trạng thái Q05 và FILLED trước khi chạy replay.
 
