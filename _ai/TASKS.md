@@ -30,10 +30,10 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 
 ## OWE-DOC-03
 
-- REVIEW · Ưu tiên 1 · Sau OWE-53 · `docs/owe-doc-03` từ `90645dda329305161ad6e84678cd40d33fb28330`.
+- DONE · `2c2f512` · Ưu tiên 1 · Sau OWE-53 · `docs/owe-doc-03` từ `90645dda329305161ad6e84678cd40d33fb28330`.
 - Theo yêu cầu ngày 21/12/2026 lúc 18:07 UTC. Cập nhật `_ai/{RULES,TASKS,HANDOFF}.md`.
   Giữ việc khi hết hạn mức và tiếp tục từ checkpoint theo đúng quyền. Chỉ kiểm tra tài liệu,
-  không chạy test chương trình. Chờ Dots duyệt diff và log.
+  không chạy test chương trình. Dots đã duyệt diff và log.
 
 ## OWE-51
 
@@ -167,3 +167,8 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 - BLOCKED · Cần Quốc phê duyệt kiến trúc lưu bền, xác minh lịch sử và chống xử lý trùng.
   Chưa giao triển khai, chưa có commit hay kiểm thử phục hồi. Kiểm tra từ chối nhập
   trạng thái phiên cũ không chứng minh khả năng phục hồi.
+
+## Xử lý HOLD trên nhánh tiếp nối Q11
+
+- BLOCKED · Q11 chỉ cho kiểm tra cổng. Chờ Quốc duyệt trước khi nối với Q09
+  để ghi HOLD thủ công trên nhánh tiếp nối. Chưa triển khai.
