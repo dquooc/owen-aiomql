@@ -457,6 +457,7 @@ class KiemTraPhien(unittest.TestCase):
                             "autonomous_decision_pipeline.tao_kich_ban_cho",
                             "autonomous_risk_bridge.evaluate_risk",
                             "phien_replay.gan_kich_ban_cho",
+                            "phien_replay.run_decision_pipeline", "phien_replay.tao_kich_ban_cho",
                             "autonomous_decision_pipeline.build_autonomous_intent",
                             "autonomous_intent_bridge.build_simulated_intent",
                             "simulated_intents.evaluate_risk", "risk_evaluation.evaluate_risk",
@@ -504,3 +505,170 @@ class KiemTraPhien(unittest.TestCase):
                 kq = tam.bao_cao(3, **self.tuoi(tam, gia.at(10)))
                 self.assertEqual(kq.trang_thai.value, "TU_CHOI")
                 self.assertEqual(tam.lich_su_hold(), ())
+
+    def du_lieu_mo(self, tam, luc):
+        dau = self.tuoi(tam, luc)
+        thong_so = tam.pham_vi.instrument
+        phoi_nhiem = mau.derive_exposure(
+            dau["danh_muc"], instrument=thong_so, instrument_available_at=thong_so.observed_at,
+            assessed_at=luc, portfolio_observed_at=luc, portfolio_available_at=luc,
+            max_mark_age=mau.FRAME, pending_clear=True, provenance="synthetic")
+        ngan_sach = mau.SimulationRiskBudget(scope=tam.pham_vi, available_risk_budget=Decimal("200"),
+                                            observed_at=luc, available_at=luc, valid_until=luc)
+        return dict(**dau, exposure=phoi_nhiem, budget=ngan_sach, instrument=thong_so,
+                    risk_policy=self.args["risk_policy"], max_account_age=mau.FRAME,
+                    **self.bo.dieu_kien(dict(decision_at=luc)))
+
+    def test_mo_gan_dung_y_dinh_khong_khop_lenh(self):
+        tam = self.den_tam(self.phien_hold(*self.nguon_hold("1.1000")))
+        dau = self.du_lieu_mo(tam, self.han)
+        tuoi = self.tuoi(tam, gia.at(10))
+        da_gan = []
+
+        def gan(*args, **kwargs):
+            sau = mau.pipeline.gan_kich_ban_cho(*args, **kwargs)
+            da_gan.append(sau)
+            return sau
+
+        with ExitStack() as chan:
+            for ham in ("simulated_fills.simulate_fill", "simulated_portfolio.account_portfolio"):
+                chan.enter_context(patch("aiomql_engine." + ham, side_effect=AssertionError))
+            cong = chan.enter_context(patch("aiomql_engine.phien_replay.gan_kich_ban_cho", side_effect=gan))
+            tao = chan.enter_context(patch("aiomql_engine.phien_replay.tao_kich_ban_cho",
+                                           wraps=mau.pipeline.tao_kich_ban_cho))
+            kq = tam.mo_cho(3, **dau)
+        self.assertTrue(kq.da_gan)
+        self.assertEqual((kq.chi_so, kq.moc_sau), (3, self.han))
+        truoc, ket_qua = tao.call_args.args
+        sau, = da_gan
+        su_kien = cong.call_args.kwargs["event"]
+        cho = sau.pending
+        self.assertIs(cho.intent, ket_qua.intent)
+        self.assertIs(cho.capture, ket_qua.capture)
+        self.assertIs(cho.intent_result.risk_decision, ket_qua.risk_decision)
+        # A64 tái kiểm bằng chứng riêng, kể cả biểu diễn Decimal.
+        self.assertEqual(mau.pipeline._exact(cho.intent.risk_decision), mau.pipeline._exact(ket_qua.risk_decision))
+        self.assertIs(cho.intent.evidence.trade, cho.candidate.trade)
+        self.assertIs(cho.intent.evidence.policy, dau["risk_policy"])
+        self.assertIs(cho.intent.evidence.instrument, dau["instrument"])
+        self.assertIs(cho.capture.account_state.budget, dau["budget"])
+        self.assertIs(cho.candidate.key, su_kien.key)
+        self.assertIs(cho.candidate.research, su_kien.replay.steps[3].decision)
+        self.assertIs(cho.candidate.portfolio_before, dau["danh_muc"])
+        self.assertIs(cho.capture.account_state.exposure, dau["exposure"])
+        self.assertIs(cho.window, dau["window"])
+        self.assertIs(cho.costs, dau["costs"])
+        self.assertEqual(sau.latest_considered_close_at, self.han)
+        self.assertIs(sau.portfolio, truoc.portfolio)
+        self.assertEqual(sau.processed_fills, ())
+        self.assertEqual(sau.lich_su_khong_khop, truoc.lich_su_khong_khop)
+        self.assertIs(sau.risk_health, truoc.risk_health)
+        self.assertIs(tam.kiem_tra(4, **tuoi).reason, Ma.PENDING_SCENARIO)
+        self.assertIs(tam.bao_cao(4, **tuoi).ly_do, Ma.PENDING_SCENARIO)
+        with self.assertRaises(ValueError):
+            tam.ghi_hold(4, **tuoi)
+        self.assertEqual(tam.lich_su_hold(), ())
+
+    def test_mo_sai_bang_chung_khong_tien_moc(self):
+        tam = self.den_tam(self.phien_hold(*self.nguon_hold("1.1000")))
+        dau = self.du_lieu_mo(tam, self.han)
+        khac = self.den_tam(self.phien_hold(*self.nguon_hold("1.1000")))
+        ns = dau["budget"]
+        for ten in dau:
+            self.assertFalse(tam.mo_cho(3, **{k: v for k, v in dau.items() if k != ten}).da_gan)
+        for sai in (dict(budget=replace(ns, scope=khac.pham_vi)),
+                     dict(budget=replace(ns, available_at=gia.at(10), valid_until=gia.at(10))),
+                     dict(danh_muc=replace(dau["danh_muc"])), dict(cong_bo=gia.at(10)),
+                     dict(costs=replace(dau["costs"], symbol="OTHER")),
+                     dict(window=replace(dau["window"], start_at=gia.at(8))),
+                     dict(exposure=replace(dau["exposure"], pending_clear=None)),
+                     dict(risk_policy=None), dict(max_account_age=-mau.FRAME)):
+            with self.subTest(truong=list(sai)):
+                self.assertFalse(tam.mo_cho(3, **(dau | sai)).da_gan)
+        tu_choi = tam.mo_cho(3, **(dau | dict(budget=replace(ns, available_risk_budget=Decimal(0)))))
+        self.assertEqual(tu_choi.ly_do.value, "A63_REJECTED")
+        self.assertIs(tam.mo_cho(4, **self.du_lieu_mo(tam, gia.at(10))).ly_do, Ma.MISSING_PREDECESSOR)
+        self.assertEqual(tam.lich_su_hold(), ())
+        self.assertIs(tam.kiem_tra(3, **self.tuoi(tam, self.han)).reason, Ma.ELIGIBLE)
+        self.assertTrue(tam.mo_cho(3, **dau).da_gan)
+
+    def test_mo_sau_hold_va_chan_nhanh_cu(self):
+        bid, ask = gia.market(gia.BUY + ("1.1010",) * 3 + ("1.0950",), cutoff=gia.at(10))
+        phien = self.phien_hold(replace(self.nguon, bars=bid.bars),
+                               replace(self.nguon, bars=ask.bars, price_basis=ask.price_basis))
+        tam, cu = self.den_tam(phien), self.den_tam(phien)
+        self.assertFalse(tam.mo_cho(3, **self.du_lieu_mo(tam, self.han)).da_gan)
+        ghi = tam.ghi_hold(3, **self.tuoi(tam, self.han))
+        self.assertFalse(cu.mo_cho(4, **self.du_lieu_mo(cu, gia.at(10))).da_gan)
+        kq = tam.mo_cho(4, **self.du_lieu_mo(tam, gia.at(10)))
+        self.assertTrue(kq.da_gan)
+        self.assertEqual(kq.moc_sau, gia.at(10))
+        self.assertEqual(tam.lich_su_hold(), (ghi,))
+
+    def test_mo_tranh_chap_chi_mot_lan(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        phien = self.phien_hold(*self.nguon_hold("1.1000"))
+        tam, khac = self.den_tam(phien), self.den_tam(phien)
+        hen = Barrier(2, timeout=5)
+
+        def thu(nhanh):
+            dau = self.du_lieu_mo(nhanh, self.han)
+            hen.wait()
+            return nhanh.mo_cho(3, **dau)
+
+        alias = tam.mo_cho
+        with ThreadPoolExecutor(max_workers=2) as nhom:
+            kq = list(nhom.map(thu, (tam, khac)))
+        self.assertEqual(sum(k.da_gan for k in kq), 1)
+        self.assertIs(alias(3, **self.du_lieu_mo(tam, self.han)).ly_do, Ma.PENDING_SCENARIO)
+
+    def test_mo_tu_choi_khi_cong_chan_hoac_gia_den_muon(self):
+        bid, ask = self.nguon_hold("1.1000")
+        tam = self.den_tam(self.phien_hold(bid, ask))
+        dau = self.du_lieu_mo(tam, self.han)
+        cong = tam.kiem_tra(3, **self.tuoi(tam, self.han))
+        tre = replace(ask.bars[8], available_at=gia.at(10))
+        muon = self.den_tam(self.phien_hold(bid, replace(ask, bars=ask.bars[:8] + (tre,) + ask.bars[9:])))
+        with patch("aiomql_engine.phien_replay.run_decision_pipeline", side_effect=AssertionError):
+            for ma in (Ma.RISK_UNKNOWN, Ma.RISK_BREACH):
+                chan = replace(cong, status=mau.pipeline.ResearchGateStatus.DEFER, reason=ma)
+                with patch("aiomql_engine.autonomous_candidate_adapter.check_research_event", return_value=chan):
+                    self.assertIs(tam.mo_cho(3, **dau).ly_do, ma)
+            self.assertFalse(muon.mo_cho(3, **self.du_lieu_mo(muon, gia.at(10))).da_gan)
+            self.assertFalse(tam.mo_cho(3, **dau, bao_cao=cong).da_gan)
+        self.assertEqual(tam.lich_su_hold(), ())
+        self.assertTrue(tam.mo_cho(3, **dau).da_gan)
+
+    def test_mo_loi_sau_duyet_rui_ro_van_giu_buoc(self):
+        tam = self.den_tam(self.phien_hold(*self.nguon_hold("1.1000")))
+        dau = self.du_lieu_mo(tam, self.han)
+        with patch("aiomql_engine.autonomous_decision_pipeline.build_autonomous_intent", return_value=None):
+            self.assertIs(tam.mo_cho(3, **dau).ly_do, mau.pipeline.DecisionPipelineReason.INTENT_REJECTED)
+        phi_thieu = replace(dau["costs"], commission=None)
+        self.assertFalse(tam.mo_cho(3, **(dau | dict(costs=phi_thieu))).da_gan)
+        with patch("aiomql_engine.phien_replay.gan_kich_ban_cho", side_effect=lambda goc, *a, **k: goc):
+            self.assertEqual(tam.mo_cho(3, **dau).ly_do.value, "KHONG_GAN_DUOC")
+        self.assertEqual(tam.lich_su_hold(), ())
+        self.assertIs(tam.kiem_tra(3, **self.tuoi(tam, self.han)).reason, Ma.ELIGIBLE)
+        self.assertTrue(tam.mo_cho(3, **dau).da_gan)
+
+    def test_mo_mua_xet_muon_giu_moc_dong_va_gia_tai_luc_danh_gia(self):
+        gia_nen = gia.BUY + ("1.0990", "1.0990", "1.1100", "1.2000")
+        bid, ask = gia.market(gia_nen, cutoff=gia.at(10))
+        phien = self.phien_hold(replace(self.nguon, bars=bid.bars),
+                               replace(self.nguon, bars=ask.bars, price_basis=ask.price_basis))
+        tam = self.den_tam(phien)
+        dau = self.du_lieu_mo(tam, gia.at(10))
+        with patch("aiomql_engine.phien_replay.gan_kich_ban_cho", wraps=mau.pipeline.gan_kich_ban_cho) as gan:
+            kq = tam.mo_cho(3, **dau)
+        self.assertTrue(kq.da_gan, kq.ly_do)
+        cho = gan.call_args.args[1]
+        self.assertIs(cho.candidate.action, mau.pipeline.TradeAction.OPEN_LONG)
+        self.assertEqual(cho.candidate.reference.reference_bar, ask.bars[8])
+        self.assertEqual(cho.proposed_at, gia.at(10))
+        lap = tam.mo_cho(4, **dau)
+        self.assertFalse(lap.da_gan)
+        self.assertIs(lap.ly_do, Ma.PENDING_SCENARIO)
+        self.assertEqual((lap.chi_so, lap.moc_sau), (3, self.han))

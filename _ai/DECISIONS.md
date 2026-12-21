@@ -78,3 +78,12 @@ Khi thay đổi, giữ mục cũ, ghi trạng thái và mã thay thế ở cả 
 - Có hiệu lực. [OWE-33](TASKS.md#owe-33) và OWE-33b đã nghiệm thu tại `5f8633330b4fb1f2441a92839096145cfc02cf39`.
   Mỗi HOLD tiến mốc một lần dưới khóa chung trong bộ nhớ phiên, không lưu bền.
   Không cấp lại KNOWN, không tự xử lý bước khác hoặc mở giao dịch.
+
+## Q10 — Gắn pending OPEN thủ công trong phiên offline
+
+- Ngày 2026-12-21 lúc 13:01 UTC. Chủ dự án duyệt qua `Sentinel_4d6b3b12a5d08191802bbc6cfda0f589`.
+- Sau Q09, báo cáo chưa chứng minh rủi ro đã được duyệt. Cho phép xét riêng bước mới liền kề
+  trong phiên phẳng sau NO_FILL thủ công, kể cả sau HOLD. Chỉ gắn một pending và tiến mốc
+  cùng lúc khi đúng nguồn, danh mục, thời điểm, bằng chứng rủi ro, cửa sổ và phí tường minh.
+- Từ chối thì giữ mốc, chỉ nộp lại thủ công. Không cấp KNOWN, khớp, quyết toán hay gửi lệnh.
+- Hiệu lực trong bộ nhớ phiên. OWE-37 từ `d1c3e39` chờ nghiệm thu kỹ thuật.

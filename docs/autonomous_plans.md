@@ -365,3 +365,23 @@ dữ liệu như `kiem_tra`. Kết quả chỉ gồm `trang_thai` và `ly_do`.
 - `NON_HOLD / UNASSESSED_CANDIDATE` chỉ cho biết adapter dựng được đề xuất chưa đánh giá rủi ro.
 
 Đọc không đổi mốc, không ghi lịch sử và không cấp quyền. `ghi_hold` luôn tự xác minh lại.
+
+### Gắn OPEN thủ công sau NO_FILL (OWE-37)
+
+Trong phiên tạo bằng `tao_phien_hold`, sau khi kết thúc thủ công và ghi đủ bước cũ,
+gọi `mo_cho(i, ...)` cho bước mới liền kề, kể cả sau HOLD. Cung cấp cùng bộ
+`danh_muc`, `quan_sat`, `cong_bo`, `considered_at` như khi đọc cổng, kèm
+`exposure`, `budget`, `instrument`, `risk_policy`, `max_account_age`, `window` và `costs`.
+Exposure phải gắn đúng đối tượng danh mục, ngân sách dùng đúng phạm vi của nhánh.
+Phiên lấy BID và ASK tại lúc đánh giá. Cửa sổ bắt đầu tại lúc xét. Không nhận giá
+thay thế, báo cáo, quyết định, intent hay pending bên ngoài làm căn cứ cấp OPEN.
+
+Phiên chạy lại adapter và pipeline với cùng sự kiện. Sau khi A63 và A64 chấp nhận,
+thao tác gắn còn phải xác minh cửa sổ, chi phí, danh mục và quyết định gốc.
+Chỉ `da_gan=True` xác nhận vừa gắn thành công. Phiên lưu riêng chỉ số và trạng thái
+có pending cùng mốc đóng. Nếu đã có pending, yêu cầu sau trả `PENDING_SCENARIO`
+cùng chỉ số và mốc đang giữ. Mọi nhánh đều bị chặn ghi thêm HOLD hoặc OPEN.
+
+Nếu chưa gắn được, xem `ly_do`. Không tiến mốc hay tự thử lại. Có thể nộp lại thủ công
+khi có đủ căn cứ và bước chưa bị tiêu thụ. Khóa chỉ bảo vệ trong một phiên bộ nhớ.
+Chưa nối khớp hoặc quyết toán cho pending mới. Không gửi lệnh hay ghi phí.

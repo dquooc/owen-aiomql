@@ -1,4 +1,4 @@
-"""Phiên thử nghiệm cho một lần mở mới, kết thúc thủ công và kiểm tra cổng."""
+"""Phiên replay offline sau NO_FILL thủ công, ghi HOLD hoặc gắn một OPEN mới."""
 
 from collections.abc import Callable
 from copy import deepcopy
@@ -11,8 +11,12 @@ from . import causal_replay
 from .autonomous_candidate_adapter import CandidateAdapterReason, adapt_research_event
 from .entry_eligibility import EntryEligibilityPolicy, EntryEligibilityReason
 from .entry_stop_pricing import FixedStopPolicy
-from .autonomous_decision_pipeline import gan_kich_ban_cho
-from .autonomous_plans import DecisionKey, PlanDisposition, PlanReason, _exact
+from .autonomous_decision_pipeline import (
+    DecisionPipelineReason, gan_kich_ban_cho, run_decision_pipeline, tao_kich_ban_cho,
+)
+from .autonomous_risk_bridge import RiskBridgeReason
+from .simulated_fills import FillCostPolicy, FillWindow
+from .autonomous_plans import DecisionKey, PlanDisposition, PlanReason, TradeAction, _exact
 from .autonomous_research_gate import (
     ResearchEvent, ResearchGateReason, ResearchGateResult, ResearchGateStatus, check_research_event,
 )
@@ -53,6 +57,26 @@ class TrangThaiBuoc(StrEnum):
     NON_HOLD = "NON_HOLD"
 
 
+class LyDoMo(StrEnum):
+    DA_GAN = "DA_GAN"
+    SAI_DIEU_KIEN = "SAI_DIEU_KIEN"
+    KHONG_GAN_DUOC = "KHONG_GAN_DUOC"
+
+
+@dataclass(frozen=True, slots=True)
+class KetQuaMo:
+    """Khi đã có pending, trả mốc đang giữ kể cả với yêu cầu lặp."""
+
+    ly_do: (LyDoMo | ResearchGateReason | CandidateAdapterReason | EntryEligibilityReason
+            | DecisionPipelineReason | RiskBridgeReason)
+    chi_so: int | None = None
+    moc_sau: datetime | None = None
+
+    @property
+    def da_gan(self) -> bool:
+        return self.ly_do is LyDoMo.DA_GAN
+
+
 @dataclass(frozen=True, slots=True)
 class BaoCaoBuoc:
     trang_thai: TrangThaiBuoc
@@ -68,6 +92,7 @@ class SauKetThuc:
     ghi_hold: Callable[..., BienNhanHold] | None = None
     lich_su_hold: Callable[[], tuple[BienNhanHold, ...]] | None = None
     bao_cao: Callable[..., BaoCaoBuoc] | None = None
+    mo_cho: Callable[..., KetQuaMo] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +158,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
     khoa_ghi = Lock()
     cac_hold: list[BienNhanHold] = []
     nhanh_chinh = None
+    dang_mo: tuple[int, AutonomousState] | None = None
 
     def lich_su_hold():
         with khoa_ghi:
@@ -175,7 +201,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
 
     def gan_cho(cho):
         with khoa_ghi:
-            _can(not cac_hold)
+            _can(not cac_hold and dang_mo is None)
             return gan_ban_dau(cho)
 
     def gan_ban_dau(cho):
@@ -189,7 +215,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
 
         def ket_thuc(yeu_cau, chuoi, *, luc, ly_do):
             with khoa_ghi:
-                _can(not cac_hold)
+                _can(not cac_hold and dang_mo is None)
                 _can(yeu_cau is cho and _exact(dang) == da_gan and _utc(luc) and luc <= as_of)
                 moi = ket_thuc_khong_khop(dang, chuoi, cho=cho, luc=luc, ly_do=ly_do)
                 return sau_ket_thuc(deepcopy(moi), deepcopy(moi.portfolio.scope), ())
@@ -204,7 +230,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
 
         def ghi_dau(i):
             with khoa_ghi:
-                _can(not cac_hold)
+                _can(not cac_hold and dang_mo is None)
                 return ghi_buoc_cu(i)
 
         def ghi_buoc_cu(i):
@@ -226,7 +252,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                  and _utc(quan_sat) and _utc(cong_bo)
                  and han <= quan_sat <= cong_bo <= considered_at <= as_of
                  and han <= cac_dot[i].luc <= considered_at)
-            _can(not cac_hold or nhanh_chinh is nhanh)
+            _can(dang_mo is None and (not cac_hold or nhanh_chinh is nhanh))
             truoc = cac_hold[-1] if cac_hold else None
             moc_xet = truoc.moc_sau if truoc else moc
             chi_so = truoc.chi_so if truoc else len(lich_su)
@@ -247,6 +273,8 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
 
         def kiem_tra(i, *, danh_muc, quan_sat, cong_bo, considered_at):
             with khoa_ghi:
+                if dang_mo is not None:
+                    return ResearchGateResult(ResearchGateStatus.DEFER, ResearchGateReason.PENDING_SCENARIO)
                 if cac_hold and type(i) is int and 0 < i <= cac_hold[-1].chi_so:
                     return ResearchGateResult(ResearchGateStatus.SKIP, ResearchGateReason.DUPLICATE_OR_OLDER_CLOSE)
                 tam, buoc = chuan_bi(i, danh_muc=danh_muc, quan_sat=quan_sat,
@@ -255,16 +283,16 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                     return ResearchGateResult(ResearchGateStatus.DEFER, ResearchGateReason.MISSING_PREDECESSOR)
                 return check_research_event(tam, buoc)
 
-        def danh_gia(tam, buoc):
-            # Chỉ adapter xét cổng. Hai phía giá cùng dừng ở thời điểm đánh giá.
+        def du_lieu_gia(buoc):
             ask, chinh_sach, dung_lo, tuoi_tho = cau_hinh
             luc = cac_dot[buoc.step_index].luc
-            gia_ban = nguon.view(as_of=luc)
-            gia_mua = ask.view(as_of=luc)
-            kq = adapt_research_event(
-                tam, buoc, bid=gia_ban, ask=gia_mua, entry_policy=chinh_sach,
-                stop_policy=dung_lo, max_exit_signal_age=tuoi_tho, provenance=gia_ban.bars[-1].provenance,
-            )
+            return dict(bid=nguon.view(as_of=luc), ask=ask.view(as_of=luc), entry_policy=chinh_sach,
+                        stop_policy=dung_lo, max_exit_signal_age=tuoi_tho)
+
+        def danh_gia(tam, buoc, gia):
+            # Adapter xét cổng trước khi dựng kế hoạch.
+            gia_ban, gia_mua, chinh_sach = gia["bid"], gia["ask"], gia["entry_policy"]
+            kq = adapt_research_event(tam, buoc, **gia, provenance=gia_ban.bars[-1].provenance)
             if kq.gate.status is not ResearchGateStatus.ALLOW or kq.reason is CandidateAdapterReason.INVALID_EVIDENCE:
                 return kq
             tin = buoc.replay.steps[buoc.step_index].decision
@@ -289,13 +317,15 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
         def bao_cao(i, **du_lieu):
             """Đọc hai mã trên cùng ảnh chụp, không ghi mốc hay cấp quyền."""
             with khoa_ghi:
+                if dang_mo is not None:
+                    return BaoCaoBuoc(TrangThaiBuoc.BI_CHAN, ResearchGateReason.PENDING_SCENARIO)
                 if cac_hold and type(i) is int and 0 < i <= cac_hold[-1].chi_so:
                     return BaoCaoBuoc(TrangThaiBuoc.BI_CHAN, ResearchGateReason.DUPLICATE_OR_OLDER_CLOSE)
                 try:
                     tam, buoc = chuan_bi(i, **du_lieu)
                     if buoc is None:
                         return BaoCaoBuoc(TrangThaiBuoc.BI_CHAN, ResearchGateReason.MISSING_PREDECESSOR)
-                    kq = danh_gia(tam, buoc)
+                    kq = danh_gia(tam, buoc, du_lieu_gia(buoc))
                     if kq.gate.status is not ResearchGateStatus.ALLOW:
                         return BaoCaoBuoc(TrangThaiBuoc.BI_CHAN, kq.gate.reason)
                     if kq.reason is CandidateAdapterReason.INVALID_EVIDENCE or kq.plan.disposition is PlanDisposition.REJECTED:
@@ -313,7 +343,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                 _can(buoc is not None and tam.verified_flat)
                 tin = buoc.replay.steps[i].decision
                 _can(tin.signal is Signal.HOLD and tin.reason is SignalReason.NO_CROSSOVER)
-                kq = danh_gia(tam, buoc)
+                kq = danh_gia(tam, buoc, du_lieu_gia(buoc))
                 _can(kq.gate.status is ResearchGateStatus.ALLOW and kq.reason is EntryEligibilityReason.HOLD_SIGNAL
                      and kq.plan is not None and kq.plan.disposition is PlanDisposition.HOLD)
                 dau = BienNhanHold(i, tam.latest_considered_close_at, tin.decision_at, buoc.key,
@@ -323,8 +353,58 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                 nhanh_chinh = nhanh
                 return ban_sao
 
+        def xet_mo(i, *, exposure, budget, instrument, risk_policy, max_account_age, window, costs, **du_lieu):
+            nonlocal dang_mo
+            tam, buoc = chuan_bi(i, **du_lieu)
+            if buoc is None:
+                return KetQuaMo(ResearchGateReason.MISSING_PREDECESSOR)
+            gia = du_lieu_gia(buoc)
+            kq = danh_gia(tam, buoc, gia)
+            if kq.gate.status is not ResearchGateStatus.ALLOW:
+                return KetQuaMo(kq.gate.reason)
+            if kq.reason is not CandidateAdapterReason.CANDIDATE:
+                return KetQuaMo(kq.reason)
+            _can(tam.verified_flat and kq.plan.disposition is PlanDisposition.CANDIDATE)
+            ung_vien = kq.plan.candidate
+            _can(ung_vien.action is TradeAction.OPEN_LONG or ung_vien.action is TradeAction.OPEN_SHORT)
+            _can(budget.scope is pham_vi and exposure.snapshot is tam.portfolio)
+            if (type(window) is not FillWindow or type(costs) is not FillCostPolicy
+                    or window.start_at != buoc.considered_at or window.end_at <= window.start_at
+                    or costs.symbol != tam.symbol):
+                return KetQuaMo(LyDoMo.SAI_DIEU_KIEN)
+
+            ket_qua = run_decision_pipeline(
+                tam, kq, event=buoc, **gia, exposure=exposure, budget=budget,
+                instrument=instrument, risk_policy=risk_policy, decision_at=buoc.considered_at,
+                max_account_age=max_account_age,
+            )
+            if ket_qua.reason is not DecisionPipelineReason.INTENT_CREATED:
+                return KetQuaMo(ket_qua.reason)
+            cho = tao_kich_ban_cho(tam, ket_qua, window=window, costs=costs)
+            if cho is None or cho.candidate is not ung_vien or cho.intent is not ket_qua.intent:
+                return KetQuaMo(LyDoMo.SAI_DIEU_KIEN)
+            sau = gan_kich_ban_cho(tam, cho, event=buoc)
+            if sau.pending is not cho or sau.latest_considered_close_at != buoc.key.latest_close_at:
+                return KetQuaMo(LyDoMo.KHONG_GAN_DUOC)
+            # Chỉ công bố một lần sau khi đã sao chép trọn trạng thái và mốc của phiên.
+            bien_nhan = KetQuaMo(LyDoMo.DA_GAN, i, sau.latest_considered_close_at)
+            dang_mo = (i, deepcopy(sau))
+            return bien_nhan
+
+        def mo_cho(i, **du_lieu):
+            """Chỉ gắn OPEN mô phỏng. Không nhận báo cáo hoặc intent từ bên ngoài."""
+            with khoa_ghi:
+                if dang_mo is not None:
+                    chi_so, trang_thai = dang_mo
+                    return KetQuaMo(ResearchGateReason.PENDING_SCENARIO, chi_so, trang_thai.latest_considered_close_at)
+                try:
+                    return xet_mo(i, **du_lieu)
+                except (ValueError, TypeError, AttributeError, ArithmeticError):
+                    return KetQuaMo(CandidateAdapterReason.INVALID_EVIDENCE)
+
         if cau_hinh:
-            return SauKetThuc(pham_vi, deepcopy(lich_su), ghi_dau, kiem_tra, ghi_hold, lich_su_hold, bao_cao)
+            return SauKetThuc(pham_vi, deepcopy(lich_su), ghi_dau, kiem_tra, ghi_hold,
+                               lich_su_hold, bao_cao, mo_cho)
         return SauKetThuc(pham_vi, lich_su, ghi_dau, kiem_tra)
 
     return PhienReplay(bid, event, gan_cho)
