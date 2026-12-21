@@ -17,14 +17,15 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 
 ## OWE-DOC-01
 
-- ID Codex `OWE-DOC-01` · REVIEW · Ưu tiên trước khi bàn giao phiên tiếp theo.
+- ID Codex `OWE-DOC-01` · DONE · Đã nghiệm thu trước khi bàn giao phiên tiếp theo.
 - Mục tiêu là thống nhất điểm vào, quy tắc, trạng thái và bằng chứng. Phụ thuộc Q07–Q08.
 - Cha `53f59a876926647f98d68f4f8a4914308de22799`, nhánh `docs/owe-doc-01`.
 - Tệp `AGENTS.md`, `_ai/{RULES,HANDOFF,DECISIONS,TASKS,ROADMAP}.md`, `_ai/archive/README.md`.
 - Tiêu chí gồm đúng bảy tệp, liên kết và neo hợp lệ, không bỏ qua Git, giữ lịch sử và nhánh OWE-27.
   Giới hạn AGENTS 30 dòng, HANDOFF 50 dòng. Không chỉnh nguồn, test, cấu hình hoặc tài liệu cũ.
-- Kết quả chờ Dots duyệt diff và log kiểm tra tĩnh. Không chạy test chương trình.
-  Tra commit đề nghị ở đầu nhánh tài liệu. Ghi SHA kết quả khi cập nhật sau nghiệm thu.
+- Dots đã nghiệm thu `06b918d2c197dd21a56f323b62eaa2aa220888e8`. Đúng 7 tệp, AGENTS 26 dòng,
+  HANDOFF 28/50 dòng, 53 liên kết tương đối và 5 neo hợp lệ. Git theo dõi đủ, không bỏ qua tệp.
+  Kiểm tra diff đạt. Không chạy test chương trình vì chỉ đổi tài liệu.
 
 ## OWE-27
 
