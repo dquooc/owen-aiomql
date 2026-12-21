@@ -293,8 +293,8 @@ một lần từ `goc.as_of`. Bước đầu phải đóng và công bố đúng
    Gọi `dang = phien.gan_cho(cho)` với pending được tạo từ chính bước đó.
 2. Gọi `sau = dang.ket_thuc(cho, chuoi_khop, luc=..., ly_do=...)` theo OWE-19.
 3. Với mốc 6 và kết thúc ở phút 9, gọi riêng `bay = sau.ghi_dau(1)`
-   rồi `tam = bay.ghi_dau(2)`. Chỉ số bắt đầu từ 0. Mỗi lần chỉ nhận một
-   nến liền kề công bố trước lúc kết thúc. Đọc dấu vết tại `tam.lich_su`.
+   rồi `tam = bay.ghi_dau(2)`. Chỉ số bắt đầu từ 0. Mỗi lần chỉ nhận một nến
+   công bố trước lúc kết thúc. Nến mới phải liền kề. Đọc dấu vết tại `tam.lich_su`.
 4. Dùng A66 với đúng `tam.pham_vi`, sổ trống và mốc mới để cung cấp danh mục
    cho `tam.kiem_tra(3, danh_muc=..., quan_sat=..., cong_bo=..., considered_at=...)`.
    Cần mốc quan sát từ khi kết thúc, công bố không sau lúc xét và danh mục
@@ -310,4 +310,9 @@ các nhánh. Không xuất trạng thái đã tiến mốc, không nối bộ ch
 OWE-27b chỉ cho phép xét bước đầu tiên chưa ghi theo chỉ số replay.
 Nếu nến cũ công bố giữa phút 8 và 9, hai đợt có thể cùng mốc đóng phút 8.
 Bước phút 9 vẫn nhận `DEFER / MISSING_PREDECESSOR` khi bỏ qua đợt đó.
-Phiên chưa hỗ trợ ghi dấu đợt không tăng mốc đóng nên luồng này vẫn chờ.
+
+OWE-29 cho phép ghi chính đợt đó nếu phiên đã ghi nhận một nến duy nhất
+đóng trước mốc hiện tại và công bố trước lúc kết thúc thủ công. Dấu vết
+giữ riêng `moc_dong_nen` và lúc công bố. Chỉ số tăng một, mốc đóng giữ nguyên.
+Ví dụ, sau khi ghi bước 3 cho nến cũ đến giữa phút 8 và 9, thử cổng ở
+bước 4 cho phút 9 với danh mục tươi. Không tự xét bước 4 hay cấp lại KNOWN.

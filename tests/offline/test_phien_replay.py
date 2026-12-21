@@ -1,6 +1,6 @@
 """Phiên mới từ nến tổng hợp, không nhập lại lịch sử controller."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import FrozenInstanceError, replace
 from decimal import Decimal
 import unittest
@@ -54,10 +54,8 @@ class KiemTraPhien(unittest.TestCase):
         return dict(danh_muc=account_portfolio(phien.pham_vi, (), as_of=luc, mark=None),
                     quan_sat=luc, cong_bo=luc, considered_at=luc)
 
-    def test_ghi_tuan_tu_va_chi_thu_cong_o_buoc_moi(self):
-        phien = self.ket_thuc()
-        tuoi = self.tuoi(phien, gia.at(10))
-        self.assertIs(phien.kiem_tra(3, **tuoi).reason, Ma.MISSING_PREDECESSOR)
+    @contextmanager
+    def chan_nghiep_vu(self):
         with ExitStack() as chan:
             for ham in ("strategy_signals._crossover", "causal_replay.evaluate_sma_crossover",
                         "causal_replay.run_sma_replay", "simulated_intents.evaluate_risk",
@@ -65,6 +63,13 @@ class KiemTraPhien(unittest.TestCase):
                         "autonomous_decision_pipeline.build_autonomous_intent", "simulated_fills.simulate_fill",
                         "simulated_portfolio.account_portfolio", "autonomous_state.AutonomousState.__post_init__"):
                 chan.enter_context(patch("aiomql_engine." + ham, side_effect=AssertionError))
+            yield
+
+    def test_ghi_tuan_tu_va_chi_thu_cong_o_buoc_moi(self):
+        phien = self.ket_thuc()
+        tuoi = self.tuoi(phien, gia.at(10))
+        self.assertIs(phien.kiem_tra(3, **tuoi).reason, Ma.MISSING_PREDECESSOR)
+        with self.chan_nghiep_vu():
             bay = phien.ghi_dau(1)
             tam = bay.ghi_dau(2)
         self.assertEqual(phien.lich_su, ())
@@ -204,9 +209,48 @@ class KiemTraPhien(unittest.TestCase):
                          [gia.at(i) for i in (6, 7, 8, 8, 9, 10)])
         self.assertEqual(replay.steps[3].evaluated_at, cu.available_at)
         tam = self.ket_thuc(nguon).ghi_dau(1).ghi_dau(2)
-        with self.assertRaises(ValueError):
-            tam.ghi_dau(3)
         kq = tam.kiem_tra(4, **self.tuoi(tam, gia.at(10)))
         self.assertIs(kq.status, mau.pipeline.ResearchGateStatus.DEFER)
         self.assertIs(kq.reason, Ma.MISSING_PREDECESSOR)
         self.assertEqual([d.chi_so for d in tam.lich_su], [1, 2])
+        with self.assertRaises(ValueError):
+            tam.ghi_dau(4)
+        with self.chan_nghiep_vu():
+            da_ghi = tam.ghi_dau(3)
+        self.assertEqual(len(tam.lich_su), 2)
+        dau = da_ghi.lich_su[-1]
+        self.assertEqual((dau.chi_so, dau.moc_truoc, dau.moc_sau), (3, gia.at(8), gia.at(8)))
+        self.assertEqual((dau.moc_dong_nen, dau.cong_bo), (cu.close_at, cu.available_at))
+        for i in (2, 3, 4):
+            with self.assertRaises(ValueError):
+                da_ghi.ghi_dau(i)
+        with self.assertRaises(ValueError):
+            da_ghi.kiem_tra(4, **self.tuoi(self.ket_thuc(), self.han))
+        with self.assertRaises(ValueError):
+            da_ghi.kiem_tra(4, **self.tuoi(da_ghi, gia.at(8)))
+        with patch("aiomql_engine.phien_replay.check_research_event",
+                   wraps=mau.pipeline.check_research_event) as cong:
+            kq = da_ghi.kiem_tra(4, **self.tuoi(da_ghi, self.han))
+        self.assertIs(kq.reason, Ma.ELIGIBLE)
+        trang_thai, _ = cong.call_args.args
+        self.assertIs(trang_thai.risk_health, self.goc.risk_health)
+        self.assertEqual(trang_thai.processed_fills, self.goc.processed_fills)
+        self.assertEqual(trang_thai.portfolio.charged_fees, self.goc.portfolio.charged_fees)
+        self.assertEqual(trang_thai.latest_considered_close_at, gia.at(8))
+        self.assertEqual(trang_thai.lich_su_khong_khop[-1].luc, self.han)
+
+    def test_dot_cu_khong_nhan_gop_hay_cong_bo_tu_luc_ket_thuc(self):
+        nen = self.nguon.bars
+        cu = replace(nen[0], open_at=gia.at(-1), close_at=gia.at(0),
+                     available_at=self.han - mau.TICK)
+        cu_hon = replace(cu, open_at=gia.at(-2), close_at=gia.at(-1))
+        # Tách nến phút 9 khỏi đợt đang thử để kiểm tra riêng biên thời gian.
+        nen = nen[:8] + (replace(nen[8], available_at=self.han + 2 * mau.TICK),) + nen[9:]
+        for them in ((cu_hon, cu), (replace(cu, available_at=self.han),),
+                     (replace(cu, available_at=self.han + mau.TICK),),
+                     (replace(cu, available_at=gia.at(11)),)):
+            with self.subTest(luc=them[0].available_at):
+                tam = self.ket_thuc(replace(self.nguon, bars=them + nen)).ghi_dau(1).ghi_dau(2)
+                with self.assertRaises(ValueError):
+                    tam.ghi_dau(3)
+                self.assertEqual(len(tam.lich_su), 2)

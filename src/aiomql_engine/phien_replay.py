@@ -26,6 +26,7 @@ class DauBuoc:
     moc_sau: datetime
     cong_bo: datetime
     ket_thuc_thu_cong: datetime
+    moc_dong_nen: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,11 +117,15 @@ def tao_phien(
         def ghi_dau(i):
             _can(type(i) is int and i == len(lich_su) + 1 and i < len(cac_dot))
             dot = cac_dot[i]
-            # Chưa có quy tắc vượt khoảng trống, gộp nến hay lùi thời gian.
             _can(dot.luc < han and cac_dot[i - 1].moc_moi_nhat == moc
-                 and dot.cac_moc_dong == (moc + nguon.timeframe,)
-                 and dot.moc_moi_nhat <= dot.luc)
-            dau_buoc = DauBuoc(i, moc, dot.moc_moi_nhat, dot.luc, han)
+                 and len(dot.cac_moc_dong) == 1 and dot.moc_moi_nhat <= dot.luc)
+            dong = dot.cac_moc_dong[0]
+            # Nến cũ chỉ tiến chỉ số công bố. Nến mới phải liền kề mốc đã ghi.
+            if dong < moc:
+                _can(dot.moc_moi_nhat == moc)
+            else:
+                _can(dong == dot.moc_moi_nhat == moc + nguon.timeframe)
+            dau_buoc = DauBuoc(i, moc, dot.moc_moi_nhat, dot.luc, han, moc_dong_nen=dong)
             return sau_ket_thuc(moi, pham_vi, lich_su + (dau_buoc,))
 
         def kiem_tra(i, *, danh_muc, quan_sat, cong_bo, considered_at):
