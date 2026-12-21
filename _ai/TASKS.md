@@ -27,18 +27,26 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
   HANDOFF 28/50 dòng, 53 liên kết tương đối và 5 neo hợp lệ. Git theo dõi đủ, không bỏ qua tệp.
   Kiểm tra diff đạt. Không chạy test chương trình vì chỉ đổi tài liệu.
 
+## OWE-29
+
+- ID Codex `OWE-29` · READY · Ưu tiên tiếp theo. Phụ thuộc OWE-27b và Q06.
+- Cha là HEAD bàn giao OWE-28 sau công bố, ngay trên mã `42ef1cb`. Xác minh ref trước khi tạo nhánh.
+- Tệp `src/aiomql_engine/phien_replay.py`, `tests/offline/test_phien_replay.py`, `docs/autonomous_plans.md`.
+- Ghi đúng một đợt kế tiếp có một nến cũ công bố trước lúc kết thúc, tiến chỉ số và giữ mốc đóng.
+  Không bỏ bước, gộp nến hay nhảy khoảng. Chỉ thử cổng phút 9 với danh mục tươi và KNOWN đã có.
+- Cần test thứ tự, trùng, phạm vi, thời gian, sổ và rủi ro bất biến, không gọi nghiệp vụ khi ghi.
+  Chưa có commit kết quả hoặc test nghiệm thu.
+
 ## OWE-27
 
-- ID Codex `OWE-27`, lượt `01a2984a-7344-70b6-9f4f-d3e06aa85434` · REVIEW · Ưu tiên tiếp theo.
-- Mục tiêu là thử ghi dấu nến cũ tuần tự cho phiên mới theo Q06. Phụ thuộc OWE-25 và Q05.
-- Cha `53f59a876926647f98d68f4f8a4914308de22799`, nhánh cục bộ `work-owe27`.
+- ID Codex `OWE-27` và `OWE-27b`, lượt gốc `01a2984a-7344-70b6-9f4f-d3e06aa85434` · DONE.
+- Đã nghiệm thu thử nghiệm phiên phẳng mới có KNOWN theo Q06, phụ thuộc OWE-25 và Q05.
+- Bản gốc `5772dbd` từ `53f59a8`. Trên nhánh `work-owe27b`, từ `c7e5f0a` áp dụng lại thành
+  `fcd5aa3`, sau đó sửa kiểm tra chỉ số tại `42ef1cbdce84ec4b68614f34b1cb308ec88d798f`.
 - Tệp `src/aiomql_engine/phien_replay.py`, `tests/offline/test_phien_replay.py`, `docs/autonomous_plans.md`.
-- Tiêu chí gồm gắn đúng pending trong phiên, ghi 7 rồi 8 từ mốc 6, thử cổng 9/10 sau kết thúc
-  thủ công, chặn trùng, thiếu nến và ghép phiên. Không gọi nghiệp vụ khi ghi, không tự nâng rủi ro.
-- Commit đề nghị `5772dbd4757dfaea6c55cfaf9b0b5ab64d528362`. Codex báo 105/105 test
-  offline chọn lọc, gồm 10 mới. Chưa nghiệm thu, chưa đẩy. Dots cần đối chiếu diff và log.
-- Chỉ thử phiên phẳng mới đã có KNOWN. Kiểm tra cổng không tiêu thụ bước mới.
-  Chưa giao mở rộng sang phiên đã có fill, lịch sử cũ hoặc tự chạy.
+- Gắn đúng pending, ghi 7 rồi 8 từ mốc 6, thử cổng 9/10. Không bỏ qua chỉ số khi mốc đóng trùng.
+  Cổng không tiêu thụ bước mới. Chưa hỗ trợ ghi đợt giữ nguyên mốc, phiên có fill hoặc lịch sử cũ.
+- Dots duyệt diff và log 106/106 test offline chọn lọc, gồm 11 test phiên. Không cộng lại 105 test gốc.
 
 ## OWE-25
 
