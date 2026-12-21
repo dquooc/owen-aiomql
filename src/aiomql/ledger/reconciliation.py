@@ -11,7 +11,7 @@ from .reconciliation_models import ReconciliationReason, ReconciliationResult, R
 
 if TYPE_CHECKING:
     from .recovery_manager import RecoveryAttempt
-
+ 
 
 def _identity(account: AccountRef) -> tuple[UUID, str, str, int]:
     return account.mt5_account_id, account.broker_namespace, account.server, account.login

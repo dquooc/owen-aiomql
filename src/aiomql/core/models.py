@@ -11,7 +11,7 @@ from .constants import (
     PositionReason,
     DealType,
     DealEntry,
-    DealReason,
+    DealReason, 
     SymbolChartMode,
     SymbolTradeMode,
     SymbolCalcMode,

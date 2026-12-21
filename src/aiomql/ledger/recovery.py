@@ -14,7 +14,7 @@ def plan_recovery_range(
 ) -> RecoveryRange:
     """Plan checkpoint replay or explicit bootstrap through the supplied time.
 
-    Validate checkpoint type, current time, then non-negative overlap in order.
+    Validate checkpoint type, current time, then non-negative overlap in order. 
     With a checkpoint, bootstrap_start is ignored entirely. Otherwise an explicit
     bootstrap start is required, and overlap does not alter that initial range.
     Branch ordering errors and conversion/arithmetic overflow propagate.

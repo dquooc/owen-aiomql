@@ -76,7 +76,7 @@ class OrderType(Repr, IntEnum):
         return self in [1, 3, 5, 7]
 
 class BookType(Repr, IntEnum):
-    """Liệt kê các loại bản ghi trong sổ lệnh thị trường."""
+    """Liệt kê các loại bản ghi trong sổ lệnh thị trường.""" 
 
     __enum_name__ = "BOOK_TYPE"
     SELL = mt5.BOOK_TYPE_SELL

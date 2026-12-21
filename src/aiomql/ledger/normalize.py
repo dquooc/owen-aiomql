@@ -28,13 +28,13 @@ def _snapshot(value: Any, *, path: str = "raw_payload", active: frozenset[int] =
     if isinstance(value, IntEnum):
         return int(value)
     if isinstance(value, int):
-        return value
+        return value 
     if isinstance(value, float):
         if not math.isfinite(value):
             raise DealNormalizationError(f"{path} must be finite")
         return value
     if isinstance(value, (Mapping, list, tuple)):
-        if id(value) in active:
+        if id(value) in active: 
             raise DealNormalizationError(f"{path} contains a cycle")
         active = active | {id(value)}
         if isinstance(value, Mapping):

@@ -13,7 +13,7 @@ class HistoryFetchError(RuntimeError):
     """History was unavailable or the SDK response was not a deal collection."""
 
 
-def utc_range(from_time: datetime, to_time: datetime) -> tuple[datetime, datetime]:
+def utc_range(from_time: datetime, to_time: datetime) -> tuple[datetime, datetime]: 
     """Require aware datetimes; preserve supplied boundaries, including equality."""
     for value in (from_time, to_time):
         if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
