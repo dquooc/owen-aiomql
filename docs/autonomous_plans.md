@@ -154,3 +154,12 @@ production write or broker authorization is added. Readiness v1 remains unchange
 READY unreachable, ready_supported=false, actions_authorized=false,
 operational_verification=null. Stops are sizing assumptions, not installed orders;
 post-fill risk is not validated. A75 requires its own authorization.
+
+## OWE-05 — Đọc kết quả khớp mô phỏng
+
+Sau khi tạo và gắn kịch bản chờ, gọi
+`mo_phong_khop(cho, chuoi, luc=...)` trong `aiomql_engine.khop_kich_ban_cho`.
+Từ lúc đề xuất đến trước hạn, kết quả là `None`. Từ đúng hạn, A65 nhận
+cửa sổ và chi phí gốc cùng chuỗi đầy đủ, kể cả nến có bằng chứng đến trễ.
+Giữ nguyên `FillOutcome.reason` để phân biệt thiếu bằng chứng với sai phạm vi.
+Hàm không xóa pending hoặc cập nhật danh mục. Xem `tests/offline/test_khop_kich_ban_cho.py`.
