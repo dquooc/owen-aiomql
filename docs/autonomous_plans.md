@@ -227,3 +227,25 @@ Chỉ đọc trạng thái và mã lý do của bước đã chạy. Không ghi 
 
 [Đóng hết vị thế](../tests/offline/test_vong_doi_mo_phong.py#L237) vẫn có thể
 cho kết quả `UNKNOWN` vì thiếu căn cứ đánh giá rủi ro mở.
+
+## OWE-15 — Quyết toán một lần trong mô phỏng offline
+
+`quyet_toan_mo_phong.quyet_toan` trả trạng thái, lý do và đánh giá A77.1c
+nếu đã ghi khớp. Bên gọi cung cấp chuỗi lịch sử, giá định giá (có thể
+`None`), mốc UTC và bằng chứng rủi ro. `xac_nhan_het_cho` là xác nhận
+của bên gọi cho bản chiếu, không được suy ra từ việc danh mục đã phẳng.
+
+Với FILLED hợp lệ, danh mục và `last_settled_horizon` dùng hạn gốc.
+Thứ tự bắt buộc là hạn ≤ quan sát ≤ công bố ≤ thời điểm gọi.
+Controller dùng thời điểm gọi, giữ mốc nến đã xét và bỏ pending trong
+cùng lần tạo trạng thái mới. Gọi lại trên trạng thái này trả
+`KHONG_CO_CHO`. Danh mục cũ không được dùng cho quyết định mới.
+
+`SETTLED` chỉ cho biết không còn pending. Vi phạm đã biết vẫn khóa
+quyết định. Chưa có quy tắc cấp lại `KNOWN`, kể cả khi A77.1c trả
+`WITHIN_DECLARED_MODEL`. Kết quả đánh giá chi tiết được giữ riêng.
+
+Trước hạn, hàm trả `CHUA_DEN_HAN`. Với NO_FILL, hàm giữ mã A65.
+Thời điểm sai hoặc dữ liệu không hợp lệ không thay đổi trạng thái gốc.
+Chưa có lối giải phóng được duyệt cho pending bị giữ lại. Không tự
+thử lại, hủy hoặc gia hạn. Xem [test quyết toán](../tests/offline/test_quyet_toan_mo_phong.py).
