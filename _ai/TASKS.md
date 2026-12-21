@@ -8,6 +8,7 @@ Mã OWE là mã giao việc Codex để Dots đối chiếu. Ghi thêm ID lượ
 | TODO | Chưa sẵn sàng giao |
 | READY | Đã rõ phạm vi, phụ thuộc và tiêu chí |
 | IN_PROGRESS | Đang thực hiện |
+| WAITING_QUOTA | Chờ hạn mức, giữ việc và trạng thái trước khi chờ |
 | REVIEW | Chờ Dots rà soát hoặc nghiệm thu |
 | DONE | Dots đã nghiệm thu |
 | BLOCKED | Cần gỡ phụ thuộc hoặc quyết định vượt quyền |
@@ -26,6 +27,13 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 - Dots đã nghiệm thu `06b918d2c197dd21a56f323b62eaa2aa220888e8`. Đúng 7 tệp, AGENTS 26 dòng,
   HANDOFF 28/50 dòng, 53 liên kết tương đối và 5 neo hợp lệ. Git theo dõi đủ, không bỏ qua tệp.
   Kiểm tra diff đạt. Không chạy test chương trình vì chỉ đổi tài liệu.
+
+## OWE-DOC-03
+
+- REVIEW · Ưu tiên 1 · Sau OWE-53 · `docs/owe-doc-03` từ `90645dda329305161ad6e84678cd40d33fb28330`.
+- Theo yêu cầu ngày 21/12/2026 lúc 18:07 UTC. Cập nhật `_ai/{RULES,TASKS,HANDOFF}.md`.
+  Giữ việc khi hết hạn mức và tiếp tục từ checkpoint theo đúng quyền. Chỉ kiểm tra tài liệu,
+  không chạy test chương trình. Chờ Dots duyệt diff và log.
 
 ## OWE-51
 

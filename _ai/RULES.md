@@ -69,3 +69,35 @@
   chuỗi commit, quyền và HEAD từ xa đúng mốc được giao. Chỉ fast-forward đến đúng SHA đã duyệt.
 - Đọc lại ref GitHub và PR sau khi đẩy, báo kết quả rồi chuyển việc. Không merge main,
   force push, xóa nhánh, ghi đè lịch sử hoặc công bố thay đổi chưa được Dots duyệt.
+
+## Checkpoint & Auto Resume
+
+### Lưu tiến độ
+
+- Sau mỗi bước có ý nghĩa và trước khi cạn ngữ cảnh, lượt xử lý, hạn mức hoặc thời gian,
+  lưu mã, cập nhật [TASKS](TASKS.md) rồi ghi đè [HANDOFF](HANDOFF.md) trong 50 dòng.
+- Ghi mã việc, trạng thái, phần đã xong và còn thiếu, nhánh, SHA mã hoặc checkpoint đã có,
+  kết quả kiểm thử thực tế (kể cả chưa chạy), điểm chặn và bước kế tiếp. Chỉ ghi ID lượt
+  Codex khi được phép công khai. Không ghi SHA của chính commit bàn giao.
+- Commit cục bộ trước. Mặc định để REVIEW khi chờ duyệt, chỉ DONE sau nghiệm thu.
+  Chỉ đẩy checkpoint đã được phép lên nhánh riêng theo fast-forward sau khi kiểm tra
+  toàn bộ chuỗi commit. Giữ mọi thay đổi chưa được phép công bố ở máy Cloud.
+
+### Khi hết hạn mức
+
+- Nếu còn ghi được, đặt WAITING_QUOTA và ghi trạng thái trước khi chờ. Giữ nguyên nhiệm vụ,
+  nhánh, thay đổi và bằng chứng. Không hủy, reset, xóa, giao trùng hoặc né giới hạn.
+- Dots dùng lịch 15 phút đã có để kiểm tra khả dụng và trạng thái việc. Không tạo lịch khác.
+  Khi nền tảng báo thiếu credit, chờ mốc cấp lại hoặc tín hiệu khả dụng, không thử dồn dập.
+- Khi có hạn mức, Dots tự tiếp tục đúng việc còn dở, ưu tiên cùng phiên Codex.
+  Nếu cần phiên mới, đọc [AGENTS](../AGENTS.md) → RULES → HANDOFF → kiểm tra Git HEAD,
+  commit cha, checkpoint, phần chưa commit hoặc chưa duyệt → [quyết định](DECISIONS.md)
+  liên quan → TASKS. Đối chiếu nhánh từ xa và cục bộ trước khi tiếp tục, không làm lại
+  phần đã xác minh. Hoàn tất kiểm thử cần thiết, rà soát và nghiệm thu trước khi chuyển việc.
+
+### Trách nhiệm của Dots
+
+- Khi Codex chờ, Dots tiếp tục quản lý tài liệu, phân tích, chuẩn bị và rà soát phần độc lập.
+  Nếu Dots cũng bị ngắt, lượt sau ưu tiên khôi phục tiến độ từ kho và checkpoint trên Cloud.
+- Không phụ thuộc máy cá nhân. Chỉ hỏi Quốc khi cần quyền, xác thực, quyết định nghiệp vụ
+  hoặc gặp giới hạn không thể tự khắc phục. Giữ nguyên phạm vi và mọi chốt an toàn.

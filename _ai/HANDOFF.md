@@ -1,6 +1,6 @@
 # Bàn giao hiện hành
 
-Cập nhật 2026-12-21 18:09 UTC · A78, replay offline.
+Cập nhật 2026-12-21 18:10 UTC · A78, replay offline.
 Nhánh `development/owen-a78-offline` · [PR 10](https://github.com/dquooc/owen-aiomql/pull/10) đang nháp.
 
 ## Mốc đã nghiệm thu
@@ -15,4 +15,6 @@ Nhánh `development/owen-a78-offline` · [PR 10](https://github.com/dquooc/owen-
 
 - Q11 chỉ kiểm tra cổng. Không cấp lại KNOWN, tiến mốc hay xử lý HOLD/OPEN tiếp theo.
 - Phục hồi phiên mô phỏng xuyên tiến trình vẫn cần phê duyệt kiến trúc.
-- Tiếp theo cập nhật quy tắc bàn giao khi công việc bị gián đoạn.
+- [OWE-DOC-03](TASKS.md#owe-doc-03) · REVIEW · `docs/owe-doc-03` từ `90645dd`.
+  Đã bổ sung quy tắc checkpoint và tiếp tục công việc. Chỉ kiểm tra tài liệu.
+  Bước tiếp theo là Dots duyệt diff và log trước khi công bố.
