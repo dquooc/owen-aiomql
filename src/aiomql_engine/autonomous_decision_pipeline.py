@@ -1,6 +1,6 @@
 """Revalidate an A78.3a candidate and produce an offline A64 intent."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from decimal import DecimalException
 from enum import StrEnum
@@ -9,7 +9,7 @@ from .autonomous_account_state import SimulationRiskBudget, derive_account_state
 from .autonomous_candidate_adapter import CandidateAdapterReason, CandidateAdapterResult, adapt_research_event
 from .autonomous_intent_bridge import AutonomousIntentResult, CapturedRiskAssessment, build_autonomous_intent
 from .autonomous_plans import PlanDecision, PlanDisposition, TradeAction, TradeCandidate, _exact
-from .autonomous_research_gate import ResearchEvent, ResearchGateResult, ResearchGateStatus
+from .autonomous_research_gate import ResearchEvent, ResearchGateResult, ResearchGateStatus, check_research_event
 from .autonomous_risk_bridge import RiskBridgeReason
 from .autonomous_state import AutonomousState, PendingScenario, RiskHealth
 from .entry_eligibility import EntryEligibilityPolicy
@@ -21,7 +21,7 @@ from .simulated_portfolio import AccountingAction
 from .simulated_intents import SimulatedOrderIntent
 from .simulation_exposure import ExposureAssessment
 
-__all__ = ["DecisionPipelineReason", "DecisionPipelineResult", "run_decision_pipeline", "tao_kich_ban_cho"]
+__all__ = ["DecisionPipelineReason", "DecisionPipelineResult", "run_decision_pipeline", "tao_kich_ban_cho", "gan_kich_ban_cho"]
 
 
 class DecisionPipelineReason(StrEnum):
@@ -169,3 +169,24 @@ def tao_kich_ban_cho(
         )
     except (ValueError, TypeError, AttributeError, DecimalException, OverflowError):
         return None
+
+
+def gan_kich_ban_cho(
+    state: AutonomousState, pending: PendingScenario | None, *, event: ResearchEvent,
+) -> AutonomousState:
+    """Gắn kịch bản đã tạo và ghi nhận nến cùng lúc nếu sự kiện vẫn hợp lệ."""
+    if type(state) is not AutonomousState or state.pending is not None or type(pending) is not PendingScenario:
+        return state
+    try:
+        if check_research_event(state, event).status is not ResearchGateStatus.ALLOW:
+            return state
+        candidate = pending.candidate
+        step = event.replay.steps[event.step_index]
+        if (candidate.key is not event.key or candidate.research is not step.decision
+                or pending.proposed_at != event.considered_at):
+            return state
+
+        # Hàm khởi tạo trạng thái xác minh lại pending và bằng chứng A64.
+        return replace(state, pending=pending, latest_considered_close_at=event.key.latest_close_at)
+    except (ValueError, TypeError, AttributeError, DecimalException, OverflowError):
+        return state

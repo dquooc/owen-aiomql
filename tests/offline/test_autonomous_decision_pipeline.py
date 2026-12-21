@@ -255,3 +255,49 @@ class AutonomousDecisionPipelineTests(unittest.TestCase):
             dict(costs=replace(params["costs"], symbol="OTHER")),
         ):
             self.assertIsNone(pipeline.tao_kich_ban_cho(args["state"], result, **(params | changes)))
+
+    def test_gan_cho_va_cap_nhat_moc_cung_luc(self):
+        from aiomql_engine import simulated_intents as intents
+        from aiomql_engine import autonomous_intent_bridge as bridge
+
+        for args in (self.inputs(), self.inputs(fixtures.exit_fixtures.LONG_EXIT, position=Signal.BUY)):
+            state, event = args["state"], args["event"]
+            before = repr(state)
+            result = run_decision_pipeline(**args)
+            pending = pipeline.tao_kich_ban_cho(state, result, **self.dieu_kien(args))
+            with (
+                patch.object(pipeline, "build_autonomous_intent", side_effect=AssertionError),
+                patch.object(bridge, "build_simulated_intent", side_effect=AssertionError),
+                patch.object(intents, "evaluate_risk", wraps=intents.evaluate_risk) as danh_gia,
+            ):
+                updated = pipeline.gan_kich_ban_cho(state, pending, event=event)
+                # Mỗi fill cũ và intent đang chờ đều cần một lần xác minh A64.
+                self.assertEqual(danh_gia.call_count, 1 + len(state.processed_fills))
+            self.assertEqual(repr(state), before)
+            self.assertIs(updated.pending, pending)
+            self.assertIs(updated.pending.intent_result.risk_decision, result.risk_decision)
+            self.assertIs(updated.portfolio, state.portfolio)
+            self.assertEqual(updated.latest_considered_close_at, event.key.latest_close_at)
+            self.assertEqual(updated.last_settled_horizon, state.last_settled_horizon)
+            self.assertIs(pipeline.gan_kich_ban_cho(updated, replace(pending), event=event), updated)
+
+    def test_giu_nguyen_khi_khong_du_dieu_kien_gan(self):
+        args = self.inputs()
+        state, event = args["state"], args["event"]
+        pending = pipeline.tao_kich_ban_cho(state, run_decision_pipeline(**args), **self.dieu_kien(args))
+        rejected = self.inputs(budget="0")
+        empty = pipeline.tao_kich_ban_cho(rejected["state"], run_decision_pipeline(**rejected),
+                                         **self.dieu_kien(rejected))
+        self.assertIsNone(empty)
+        for current, supplied, research in (
+            (state, empty, event),
+            (state, pending, replace(event, considered_at=event.considered_at + TICK)),
+            (replace(state, run_scope="other"), pending, event),
+            (replace(state, latest_considered_close_at=event.key.latest_close_at), pending, event),
+            (replace(state, latest_considered_close_at=state.as_of - TICK), pending, event),
+            (replace(state, risk_health=RiskHealth.UNKNOWN), pending, event),
+            (replace(state, portfolio=replace(state.portfolio)), pending, event),
+        ):
+            self.assertIs(pipeline.gan_kich_ban_cho(current, supplied, event=research), current)
+        object.__setattr__(pending.intent.evidence, "research_provenance", "gia")
+        self.assertIs(pipeline.gan_kich_ban_cho(state, pending, event=event), state)
