@@ -269,3 +269,15 @@ Cổng bỏ qua bước có `evaluated_at` trước lúc kết thúc thủ công
 `KNOWN` đã có và bước liền trước khớp mốc nến đã xét. Nếu thiếu bước
 tiền nhiệm phù hợp, cổng trả `MISSING_PREDECESSOR`, không tự nhảy mốc.
 Xem [test kết thúc thủ công](../tests/offline/test_ket_thuc_khong_khop.py).
+
+## OWE-24 — Giới hạn xác minh bước replay trước lúc kết thúc thủ công
+
+Khi mốc nến là phút 6 và kết thúc thủ công ở phút 9, các bước phút 7–8
+bị chặn. Bước phút 9–10 thiếu tiền nhiệm khớp mốc ngay cả với danh mục
+tươi và `KNOWN`. Chưa cho phép tiến mốc dựa trên mã chặn của cổng.
+
+[Đối chứng A62](../tests/offline/test_bang_chung_replay.py) cho thấy có thể
+bỏ bước phút 7 và khai hai nến cùng đến phút 8 mà cấu trúc replay vẫn hợp lệ.
+A62 không giữ nến nguồn. Hai nến thực thi trong dấu vết NO_FILL có thể thuộc
+phía giá khác. Cần căn cứ độc lập gắn từng đợt công bố với chuỗi nghiên cứu
+gốc và lần chạy trước khi có thể ghi dấu tuần tự mà không tính lại tín hiệu.
