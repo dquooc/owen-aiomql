@@ -29,7 +29,7 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 
 ## OWE-45
 
-- REVIEW · Ưu tiên 1 · Sau OWE-44 · `work-owe45` từ `14d6b96a800bc7a3763aaf2b67bea5094d204332`.
+- DONE · `eb27a76` · Ưu tiên 1 · Sau OWE-44 · `work-owe45` từ `14d6b96a800bc7a3763aaf2b67bea5094d204332`.
 - `tests/offline/test_phien_replay.py` và `_ai/{TASKS,HANDOFF}.md`. Đạt 1/1 ca tích hợp.
   Với mỗi kết quả FILLED và NO_FILL, so đầu ra công khai của hai phiên cùng dữ liệu
   và một phiên đổi giá nến sau hạn. Chạy riêng với unittest, Python 3.13, seccomp,
