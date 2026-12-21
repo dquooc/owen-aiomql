@@ -29,11 +29,11 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 
 ## OWE-31
 
-- REVIEW · Ưu tiên 1 · Phụ thuộc OWE-29 đã công bố qua OWE-30.
+- DONE · Ưu tiên 1 · Phụ thuộc OWE-29 đã công bố qua OWE-30.
 - Parent `df02cb149ce1a97f669efbc285989f3b597ead25` · Nhánh `work-owe31`.
 - Phạm vi [ví dụ đọc cổng](../docs/autonomous_plans.md#chạy-ví-dụ-nến-cũ-đến-trễ), _ai/TASKS.md và _ai/HANDOFF.md.
 - Tiêu chí: chạy riêng ca nến cũ, giải thích thiếu bước và ALLOW không tiêu thụ bước.
-- Đạt 1/1 trên Python 3.13.5 với seccomp. Commit tài liệu chờ Dots duyệt.
+- Đạt 1/1 trên Python 3.13.5 với seccomp. Dots đã duyệt diff và log của `348de3fa9e7dbe820856941be212e84a6ec8dceb`.
 
 ## OWE-29
 
