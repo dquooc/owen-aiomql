@@ -1221,3 +1221,47 @@ class KiemTraPhien(unittest.TestCase):
                 self.assertIs(nhanh.kiem_tra(4, **self.tuoi(nhanh, gia.at(10))).reason, ma)
                 with self.assertRaises(ValueError):
                     nhanh.ket_thuc_mo(luc=gia.at(10), ly_do="Đã khớp")
+
+    def test_chay_lai_tu_replay_den_ket_thuc_khong_phu_thuoc_nen_sau_han(self):
+        from aiomql_engine.quyet_toan_mo_phong import LyDo
+        from aiomql_engine.simulated_fills import FillReason, FillStatus
+
+        luc_mo, han = gia.at(10), gia.at(11)
+        bid, ask = gia.market(gia.BUY + ("1.1010",) * 3 + ("1.0950",), cutoff=luc_mo)
+        mua = replace(self.nguon, bars=bid.bars)
+        ban = replace(self.nguon, bars=ask.bars, price_basis=ask.price_basis)
+        self.nen.now = luc_mo
+        self.nen.frame = mau.FRAME / 4
+
+        def chay(nguon, trang_thai):
+            tam = self.den_tam(self.phien_hold(mua, ban))
+            ghi = tam.ghi_hold(3, **self.tuoi(tam, self.han))
+            dau = self.du_lieu_mo(tam, luc_mo) | dict(costs=self.nen.costs)
+            mo = tam.mo_cho(4, **dau)
+            self.assertTrue(mo.da_gan)
+            self.assertEqual([(d.chi_so, d.moc_sau) for d in (*tam.lich_su, ghi, mo)],
+                             [(i, gia.at(i + 6)) for i in range(1, 5)])
+            tam.gan_nguon_khop(nguon)
+            xem = tam.xem_khop(luc=han)
+            self.assertEqual((xem.trang_thai, xem.han), (trang_thai, han))
+            if trang_thai is FillStatus.FILLED:
+                tham_so = self.dau_vao_chot(tam) | dict(luc=han, quan_sat=han, cong_bo=han)
+                chot = tam.chot_khop(**tham_so)
+                self.assertEqual((chot.ly_do, chot.han), (LyDo.DA_GHI_NHAN, han))
+            else:
+                chot = tam.ket_thuc_mo(luc=han, ly_do="Đã đối chiếu tại hạn")
+                self.assertIs(chot, FillReason.PRICE_IMPROVEMENT_UNSUPPORTED)
+            return tam.lich_su, tam.lich_su_hold(), mo, xem, chot, tam.bao_cao(4)
+
+        for gia_mo, trang_thai in (("1.0950", FillStatus.FILLED), ("1.2000", FillStatus.NO_FILL)):
+            with self.subTest(trang_thai=trang_thai):
+                nguon = self.nguon_chot(gia_mo)
+                goc = chay(nguon, trang_thai)
+                self.assertEqual(chay(nguon, trang_thai), goc)
+                # Chỉ đổi giá nến cuối, công bố sau hạn của OPEN.
+                cuoi = nguon.bars[-1]
+                self.assertGreater(cuoi.available_at, han)
+                gia_moi = Decimal("0.9000")
+                moi = replace(cuoi, open=gia_moi, high=gia_moi, low=gia_moi, close=gia_moi)
+                doi = replace(nguon, bars=nguon.bars[:-1] + (moi,))
+                self.assertEqual(chay(doi, trang_thai), goc)

@@ -27,6 +27,14 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
   HANDOFF 28/50 dòng, 53 liên kết tương đối và 5 neo hợp lệ. Git theo dõi đủ, không bỏ qua tệp.
   Kiểm tra diff đạt. Không chạy test chương trình vì chỉ đổi tài liệu.
 
+## OWE-45
+
+- REVIEW · Ưu tiên 1 · Sau OWE-44 · `work-owe45` từ `14d6b96a800bc7a3763aaf2b67bea5094d204332`.
+- `tests/offline/test_phien_replay.py` và `_ai/{TASKS,HANDOFF}.md`. Đạt 1/1 ca tích hợp.
+  Với mỗi kết quả FILLED và NO_FILL, so đầu ra công khai của hai phiên cùng dữ liệu
+  và một phiên đổi giá nến sau hạn. Chạy riêng với unittest, Python 3.13, seccomp,
+  `test_phien_replay.KiemTraPhien.test_chay_lai_tu_replay_den_ket_thuc_khong_phu_thuoc_nen_sau_han`.
+
 ## OWE-43
 
 - DONE · Ưu tiên 1 · Q05 sau OWE-42 · `work-owe43` từ `40b43ca1fb0658e0ca6cfcd56009a17a2c15b57c`.

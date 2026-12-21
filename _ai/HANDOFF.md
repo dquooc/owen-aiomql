@@ -1,6 +1,6 @@
 # Bàn giao hiện hành
 
-Cập nhật 2026-12-21 13:37 UTC · A78, replay offline.
+Cập nhật 2026-12-21 13:38 UTC · A78, replay offline.
 Nhánh `development/owen-a78-offline` · [PR 10](https://github.com/dquooc/owen-aiomql/pull/10) đang nháp.
 
 ## Mốc đã nghiệm thu
@@ -14,4 +14,5 @@ khi đủ hai nến tại hạn gốc. Ghi dấu sau khi đọc lý do, giữ s�
 
 - Nguồn tổng hợp không chứng minh tính đầy đủ. Xem trước không cấp quyền.
 - Không mở lại phiên, cấp lại KNOWN hoặc bảo đảm chống trùng xuyên tiến trình.
-- OWE-45 kiểm tra kết quả công khai khi chạy lại phiên độc lập và đổi nến công bố sau hạn.
+- [OWE-45](TASKS.md#owe-45) · REVIEW · `work-owe45` từ `14d6b96`. Đạt 1/1 ca tích hợp
+  qua API công khai cho cả FILLED và NO_FILL. Chờ Dots duyệt, chưa công bố.
