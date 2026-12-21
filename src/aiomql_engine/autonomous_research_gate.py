@@ -133,6 +133,8 @@ def check_research_event(state: AutonomousState, event: ResearchEvent) -> Resear
 
     if state.pending is not None:
         anchor = state.pending.candidate.research
+    elif state.lich_su_khong_khop and not state.processed_fills:
+        anchor = state.lich_su_khong_khop[-1].cho.candidate.research
     elif state.processed_fills:
         anchor = state.processed_fills[-1].outcome.intent.research_decision
     else:
