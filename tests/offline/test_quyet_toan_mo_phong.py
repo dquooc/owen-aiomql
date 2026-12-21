@@ -8,7 +8,9 @@ from unittest.mock import patch
 
 import test_autonomous_research_gate as cong
 import test_vong_doi_mo_phong as mau
-from aiomql_engine.autonomous_research_gate import check_research_event, ResearchGateReason
+from aiomql_engine import khop_kich_ban_cho as khop
+from aiomql_engine import quyet_toan_mo_phong as xu_ly
+from aiomql_engine.autonomous_research_gate import check_research_event, ResearchGateReason, ResearchGateStatus
 from aiomql_engine.autonomous_state import ControllerPhase, RiskHealth
 from aiomql_engine.historical_bars import PriceBasis
 from aiomql_engine.post_fill_risk import PostFillRiskStatus, PostFillRiskLimits
@@ -57,7 +59,7 @@ class KiemTraQuyetToan(unittest.TestCase):
         giao_dich, = moi.processed_fills
         self.assertIs(giao_dich.outcome.intent, self.goc.pending.intent)
         self.assertEqual(quyet_toan(self.goc, self.nen, **tham_so), kq)
-        with patch("aiomql_engine.simulated_fills.simulate_fill", side_effect=AssertionError):
+        with patch.object(khop.a65, "simulate_fill", side_effect=AssertionError):
             lap = quyet_toan(moi, self.nen, **tham_so)
         self.assertIs(lap.trang_thai, moi)
         self.assertIs(lap.ly_do, LyDo.KHONG_CO_CHO)
@@ -78,7 +80,7 @@ class KiemTraQuyetToan(unittest.TestCase):
 
     def test_chua_den_han_va_khong_khop(self):
         tham_so = self.tham_so(self.goc)
-        with patch("aiomql_engine.simulated_fills.simulate_fill", side_effect=AssertionError):
+        with patch.object(khop.a65, "simulate_fill", side_effect=AssertionError):
             som = quyet_toan(self.goc, self.nen, **(tham_so | dict(luc=self.han - self.mo.buoc)))
         self.assertIs(som.ly_do, LyDo.CHUA_DEN_HAN)
         self.assertIs(som.trang_thai, self.goc)
@@ -87,11 +89,53 @@ class KiemTraQuyetToan(unittest.TestCase):
             (self.mo.nen.series(available={1: tre}), FillReason.EVIDENCE_UNAVAILABLE),
             (self.mo.nen.series(symbol="OTHER"), FillReason.SCOPE_MISMATCH),
         ):
-            with patch("aiomql_engine.simulated_portfolio.account_portfolio", side_effect=AssertionError):
+            with (
+                patch.object(khop.a65, "simulate_fill", wraps=khop.a65.simulate_fill) as mo_phong,
+                patch.object(khop.a66, "account_portfolio", side_effect=AssertionError),
+                patch.object(xu_ly, "derive_exposure", side_effect=AssertionError),
+                patch.object(xu_ly, "assess_post_fill_risk", side_effect=AssertionError),
+            ):
                 kq = quyet_toan(self.goc, chuoi, **(tham_so | dict(luc=tre)))
             self.assertIs(kq.trang_thai, self.goc)
+            mo_phong.assert_called_once()
             self.assertIs(kq.ly_do, ly_do)
             self.assertIsNone(kq.rui_ro)
+
+    def test_khop_goi_dung_cac_buoc_mot_lan(self):
+        with (
+            patch.object(khop.a65, "simulate_fill", wraps=khop.a65.simulate_fill) as mo_phong,
+            patch.object(khop.a66, "account_portfolio", wraps=khop.a66.account_portfolio) as ke_toan,
+            patch.object(xu_ly, "derive_exposure", wraps=xu_ly.derive_exposure) as phoi_nhiem,
+            patch.object(xu_ly, "assess_post_fill_risk", wraps=xu_ly.assess_post_fill_risk) as danh_gia,
+        ):
+            kq = quyet_toan(self.goc, self.nen, **self.tham_so(self.goc))
+        self.assertIs(kq.ly_do, LyDo.DA_GHI_NHAN)
+        for ham in (mo_phong, ke_toan, phoi_nhiem, danh_gia):
+            ham.assert_called_once()
+        self.assertIs(phoi_nhiem.call_args.args[0], kq.trang_thai.portfolio)
+        self.assertIs(danh_gia.call_args.kwargs["snapshot"], kq.trang_thai.portfolio)
+
+    def test_khong_khop_van_hoan_su_kien_hop_le(self):
+        bo = cong.AutonomousResearchGateTests()
+        bo.setUp()
+        su_kien = bo.event(bo.replay(), 1, considered_at=self.han)
+        # Đối chứng độc lập có cùng mốc nến và danh mục mới tại hạn.
+        doi_chung = bo.flat_state(9, watermark=self.goc.latest_considered_close_at)
+        self.assertEqual(doi_chung.as_of, self.han)
+        bo.assert_gate(doi_chung, su_kien, ResearchGateStatus.ALLOW, ResearchGateReason.ELIGIBLE)
+        chuoi = self.mo.nen.series(available={1: self.han + self.mo.buoc})
+        kq = quyet_toan(self.goc, chuoi, **self.tham_so(self.goc))
+        self.assertIs(kq.ly_do, FillReason.EVIDENCE_UNAVAILABLE)
+        self.assertIs(kq.trang_thai.pending, self.goc.pending)
+        bo.assert_gate(kq.trang_thai, su_kien, ResearchGateStatus.DEFER, ResearchGateReason.PENDING_SCENARIO)
+
+    def test_xac_nhan_khong_chap_nhan_so_hay_chuoi(self):
+        for gia_tri in (0, 1, "True", "False"):
+            with self.subTest(gia_tri=gia_tri):
+                tham_so = self.tham_so(self.goc) | dict(xac_nhan_het_cho=gia_tri)
+                kq = quyet_toan(self.goc, self.nen, **tham_so)
+                self.assertIs(kq.ly_do, LyDo.DU_LIEU_SAI)
+                self.assertIs(kq.trang_thai, self.goc)
 
     def test_thoi_diem_sai_khong_tu_dien(self):
         for thay_doi in (dict(quan_sat=None), dict(cong_bo=None), dict(quan_sat=self.han - self.mo.buoc),
@@ -131,9 +175,11 @@ class KiemTraQuyetToan(unittest.TestCase):
         gia = ValuationMark(symbol="EURUSD", price_basis=PriceBasis.BID, price=Decimal("1.1011"),
                             observed_at=self.han, available_at=self.han, provenance="synthetic")
         for xac_nhan, du_kien in ((None, PostFillRiskStatus.UNKNOWN),
+                                  (False, PostFillRiskStatus.UNKNOWN),
                                   (True, PostFillRiskStatus.WITHIN_DECLARED_MODEL)):
             tham_so = self.tham_so(self.goc) | dict(gia_dinh_gia=gia, xac_nhan_het_cho=xac_nhan)
             kq = quyet_toan(self.goc, nen, **tham_so)
+            self.assertIs(kq.rui_ro.exposure.pending_clear, xac_nhan)
             self.assertIs(kq.rui_ro.status, du_kien)
             self.assertIs(kq.trang_thai.risk_health, RiskHealth.UNKNOWN)
             self.assertEqual(len(kq.trang_thai.processed_fills), 1)
