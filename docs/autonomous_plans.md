@@ -210,3 +210,20 @@ Sau CLOSE_FULL, ngay cả khi giả định bản chiếu không còn pending v�
 phơi nhiễm bằng 0, hai kiểm tra rủi ro mở vẫn thiếu căn cứ nên kết quả là
 `UNKNOWN`. Các giả định này chỉ dùng trong test, không đổi trạng thái
 controller hay quy định cách quyết toán.
+
+## Đọc kết quả mô phỏng offline
+
+Chỉ đọc trạng thái và mã lý do của bước đã chạy. Không ghi log toàn bộ
+đối tượng, thông tin tài khoản, nguồn dữ liệu (`provenance`), giá hoặc số dư.
+
+| Bước và ca giả lập | Cách đọc |
+| --- | --- |
+| [Gate hoãn sự kiện](../tests/offline/test_autonomous_research_gate.py#L102-L107) | `status=DEFER` và `reason=PENDING_SCENARIO` cho biết còn kịch bản chờ, kể cả khi danh mục đang phẳng. |
+| [Pipeline từ chối](../tests/offline/test_autonomous_decision_pipeline.py#L101-L107) | `result.reason` là `RiskBridgeReason.A63_REJECTED`. Đọc `result.risk_decision.reason` để biết lý do cụ thể, trong ca này là `NO_RISK_BUDGET`. |
+| [Trước hạn](../tests/offline/test_vong_doi_mo_phong.py#L129-L132) | `chieu_danh_muc` trả `(None, None)`. A65 chưa chạy. |
+| [Bằng chứng đến trễ](../tests/offline/test_vong_doi_mo_phong.py#L133-L144) | A65 đã chạy. `status=NO_FILL` với `reason=EVIDENCE_UNAVAILABLE` nghĩa là bằng chứng của nến đầu đủ điều kiện chưa có tại hạn. |
+| [Khớp nhưng thiếu giá định giá](../tests/offline/test_vong_doi_mo_phong.py#L145-L164) | A65 trả `FILLED`. A66 trả `valuation_status=UNVALUED` với `valuation_reason=MISSING_MARK` nếu thiếu giá, hoặc [`UNAVAILABLE_MARK`](../tests/offline/test_vong_doi_mo_phong.py#L84-L103) nếu giá đến sau hạn. |
+| [Rủi ro sau khớp](../tests/offline/test_vong_doi_mo_phong.py#L63-L83) | A77.1c trả `UNKNOWN` khi còn kiểm tra thiếu căn cứ và chưa xác định vi phạm. Nếu đã có vi phạm, `BREACH` được ưu tiên. Đọc `breaches` và `unknown_checks` để phân biệt hai nhóm. |
+
+[Đóng hết vị thế](../tests/offline/test_vong_doi_mo_phong.py#L237) vẫn có thể
+cho kết quả `UNKNOWN` vì thiếu căn cứ đánh giá rủi ro mở.
