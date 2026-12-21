@@ -200,3 +200,13 @@ Vị thế mở thiếu giá hoặc nhận giá sau hạn vẫn chưa có equity
 Các ca OPEN và CLOSE_FULL từ OWE-07 (`bee0184`) đã chuyển sang gọi hàm này.
 Nhóm 11 module offline đạt 221/221 trên Python 3.13. Phép chiếu không
 quyết toán, xóa pending, đổi mốc controller hoặc đánh giá rủi ro sau khớp.
+
+## OWE-11 — Bằng chứng sau khớp trên bản chiếu OWE-09
+
+Trong dữ liệu giả lập, khi thiếu giá định giá và quyết định cấp hạn mức mở,
+A77.1c trả `UNKNOWN`. Với quyết định gốc, rủi ro mở 202 vượt hạn mức 200
+nên kết quả là `BREACH` dù chưa biết tổng mức phơi nhiễm.
+Sau CLOSE_FULL, ngay cả khi giả định bản chiếu không còn pending và mức
+phơi nhiễm bằng 0, hai kiểm tra rủi ro mở vẫn thiếu căn cứ nên kết quả là
+`UNKNOWN`. Các giả định này chỉ dùng trong test, không đổi trạng thái
+controller hay quy định cách quyết toán.

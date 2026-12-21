@@ -12,6 +12,10 @@ import test_khop_kich_ban_cho as mau
 from aiomql_engine import autonomous_decision_pipeline as xu_ly
 from aiomql_engine.autonomous_plans import TradeAction
 from aiomql_engine.historical_bars import PriceBasis
+from aiomql_engine.post_fill_risk import (
+    PostFillRiskCheck as KiemTra, PostFillRiskLimits, PostFillRiskStatus as TrangThai, assess_post_fill_risk,
+)
+from aiomql_engine.simulation_exposure import ExposureReason, derive_exposure
 from aiomql_engine.strategy_signals import Signal
 from aiomql_engine import simulated_portfolio as a66
 from aiomql_engine import khop_kich_ban_cho as mo_phong
@@ -21,6 +25,24 @@ from aiomql_engine.simulated_fills import FillReason, FillStatus
 class PhepChieu(unittest.TestCase):
     def chieu(self, chuoi, luc):
         return mo_phong.chieu_danh_muc(self.goc.pending, chuoi, luc=luc, gia_dinh_gia=None)
+
+    def danh_gia(self, danh_muc, *, khong_con_cho, han_muc_mo):
+        """Giả định riêng cho bản chiếu, không thay đổi pending của controller."""
+        luc = danh_muc.as_of
+        cong_cu = danh_muc.scope.instrument
+        phoi_nhiem = derive_exposure(
+            danh_muc, instrument=cong_cu, instrument_available_at=cong_cu.observed_at,
+            assessed_at=luc, portfolio_observed_at=luc, portfolio_available_at=luc,
+            max_mark_age=quy_trinh.FRAME, pending_clear=khong_con_cho, provenance="synthetic exposure",
+        )
+        gioi_han = PostFillRiskLimits(
+            scope=danh_muc.scope, max_total_risk=Decimal("500"), max_opening_risk=Decimal("500"),
+            observed_at=luc, available_at=luc, valid_until=luc,
+        )
+        return assess_post_fill_risk(
+            snapshot=danh_muc, assessed_at=luc, portfolio_observed_at=luc, portfolio_available_at=luc,
+            exposure=phoi_nhiem, limits=gioi_han, opening_allowance=han_muc_mo,
+        )
 
 
 class KiemTraVongDoi(PhepChieu):
@@ -37,6 +59,27 @@ class KiemTraVongDoi(PhepChieu):
         self.assertEqual(repr(self.goc), self.truoc)
         self.assertEqual(self.goc.portfolio.processed_fills, ())
         self.assertIsNone(self.goc.portfolio.position)
+
+    def test_thieu_gia_va_can_cu_mo_khong_du_de_ket_luan(self):
+        _, danh_muc = self.chieu(self.nen.series(), self.han)
+        danh_gia = self.danh_gia(danh_muc, khong_con_cho=True, han_muc_mo=None)
+        self.assertIs(danh_gia.snapshot, danh_muc)
+        self.assertIs(danh_gia.exposure.reason, ExposureReason.MISSING_MARK)
+        self.assertIs(danh_gia.status, TrangThai.UNKNOWN)
+        self.assertEqual(danh_gia.unknown_checks, (
+            KiemTra.TOTAL_EXPOSURE_LIMIT, KiemTra.OPENING_RISK_ALLOWANCE,
+        ))
+
+    def test_vuot_han_muc_mo_du_thieu_gia(self):
+        khop, danh_muc = self.chieu(self.nen.series(), self.han)
+        han_muc = khop.intent.risk_decision
+        danh_gia = self.danh_gia(danh_muc, khong_con_cho=True, han_muc_mo=han_muc)
+        self.assertIs(danh_gia.opening.outcome, khop)
+        self.assertEqual(han_muc.allowed_risk, Decimal("200"))
+        self.assertEqual(danh_gia.opening_risk, Decimal("202"))
+        self.assertIs(danh_gia.status, TrangThai.BREACH)
+        self.assertEqual(danh_gia.breaches, (KiemTra.OPENING_RISK_ALLOWANCE,))
+        self.assertEqual(danh_gia.unknown_checks, (KiemTra.TOTAL_EXPOSURE_LIMIT,))
 
     def test_gia_chi_duoc_dung_neu_co_tai_han_goc(self):
         gia = a66.ValuationMark(
@@ -190,3 +233,22 @@ class KiemTraDongToanBo(PhepChieu):
         self.assertIs(ket_qua.status, FillStatus.NO_FILL)
         self.assertIs(ket_qua.reason, FillReason.PRICE_IMPROVEMENT_UNSUPPORTED)
         self.assertIsNone(danh_muc)
+
+    def test_dong_het_khong_con_can_cu_mo(self):
+        _, danh_muc = self.chieu(self.chuoi_bid(self.han, "1.0994"), self.han)
+        self.assertIsNone(danh_muc.position)
+        han_muc_cu = danh_muc.processed_fills[0].outcome.intent.risk_decision
+        for xac_nhan in (None, True):
+            danh_gia = self.danh_gia(danh_muc, khong_con_cho=xac_nhan, han_muc_mo=han_muc_cu)
+            self.assertIs(danh_gia.status, TrangThai.UNKNOWN)
+            self.assertIsNone(danh_gia.opening)
+            self.assertIsNone(danh_gia.opening_risk)
+            self.assertIn(KiemTra.OPENING_RISK_LIMIT, danh_gia.unknown_checks)
+            self.assertIn(KiemTra.OPENING_RISK_ALLOWANCE, danh_gia.unknown_checks)
+            if xac_nhan is None:
+                self.assertIs(danh_gia.exposure.reason, ExposureReason.PENDING_UNCERTAINTY)
+                self.assertIsNone(danh_gia.existing_risk)
+            else:
+                self.assertIs(danh_gia.exposure.reason, ExposureReason.FLAT_COMPLETE_LEDGER)
+                self.assertEqual(danh_gia.existing_risk, Decimal("0"))
+                self.assertNotIn(KiemTra.TOTAL_EXPOSURE_LIMIT, danh_gia.unknown_checks)
