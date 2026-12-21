@@ -1310,7 +1310,7 @@ class KiemTraPhien(unittest.TestCase):
                 nhanh.kiem_tra(i, **du_lieu)
             self.assertEqual(nhanh.bao_cao(i, **du_lieu), bao_cao)
 
-    def cho_tiep_noi(self, *, bo_bid=False, bo_ask=False, tre_ask=False, cheo=False):
+    def cho_tiep_noi(self, *, bo_bid=False, bo_ask=False, tre_ask=False, cheo=False, gia_ke=None):
         han = gia.at(10)
         self.tham_so["as_of"] = gia.at(11)
         self.args["entry_policy"] = replace(self.args["entry_policy"], max_bar_delay=mau.TICK)
@@ -1318,6 +1318,8 @@ class KiemTraPhien(unittest.TestCase):
 
         def sua(nguon, bo, tre, gia_cheo):
             nen = nguon.bars[9]
+            if gia_ke is not None:
+                nen = replace(nen, open=gia_ke, high=gia_ke, low=gia_ke, close=gia_ke)
             if bo:
                 return replace(nguon, bars=nguon.bars[:9] + nguon.bars[10:])
             if gia_cheo:
@@ -1524,3 +1526,107 @@ class KiemTraPhien(unittest.TestCase):
                         ham(cu)
             replay.assert_not_called()
         self.assertIs(da_khop.risk_health, RiskHealth.UNKNOWN)
+
+    def test_q12_ghi_mot_hold_dung_moc_va_ly_do(self):
+        from aiomql_engine.autonomous_plans import PlanReason
+        from aiomql_engine.entry_eligibility import EntryEligibilityReason
+
+        tam, cu = self.cho_tiep_noi()
+        luc = gia.at(10) + mau.TICK
+        moi = tam.tiep_noi(luc=luc)
+        dau = self.tuoi(moi, luc + mau.TICK)
+        ghi = moi.ghi_hold
+        self.assertEqual(moi.con_tro, (3, self.han))
+        with ExitStack() as chan:
+            for ham in ("phien_replay.run_decision_pipeline", "phien_replay.gan_kich_ban_cho",
+                        "autonomous_decision_pipeline.build_autonomous_intent",
+                        "autonomous_intent_bridge.build_simulated_intent", "simulated_fills.simulate_fill",
+                        "simulated_portfolio.account_portfolio", "causal_replay.run_sma_replay"):
+                chan.enter_context(patch("aiomql_engine." + ham, side_effect=AssertionError))
+            with patch("aiomql_engine.phien_replay.adapt_research_event", wraps=mau.adapt_research_event) as goi:
+                bien_nhan = ghi(4, **dau)
+        goi.assert_called_once()
+        trang_thai, buoc = goi.call_args.args
+        self.assertEqual(trang_thai.portfolio, dau["danh_muc"])
+        self.assertEqual(len(trang_thai.lich_su_khong_khop), 2)
+        self.assertIs(trang_thai.risk_health, self.goc.risk_health)
+        self.assertEqual(buoc.replay.end_at, luc)
+        for ben in ("bid", "ask"):
+            self.assertEqual(goi.call_args.kwargs[ben].as_of, luc)
+        self.assertIs(bien_nhan.ly_do, PlanReason.NO_ACTION)
+        self.assertIs(bien_nhan.can_cu, EntryEligibilityReason.HOLD_SIGNAL)
+        self.assertEqual((bien_nhan.moc_truoc, bien_nhan.moc_sau, bien_nhan.luc_xet),
+                         (self.han, gia.at(10), dau["considered_at"]))
+        self.assertEqual(moi.con_tro, (4, gia.at(10)))
+        self.assertEqual(moi.hold_da_ghi(), bien_nhan)
+        self.assertIs(moi.kiem_tra(4, **dau).reason, Ma.DUPLICATE_OR_OLDER_CLOSE)
+        for ham, i in ((ghi, 4), (moi.ghi_hold, 5), (tam.ghi_hold, 4), (cu.ghi_hold, 4)):
+            with self.assertRaises(ValueError):
+                ham(i, **dau)
+        for nhanh in (tam, cu):
+            self.assertEqual(nhanh.lich_su_hold(), ())
+            with self.assertRaises(ValueError):
+                nhanh.tiep_noi(luc=luc)
+        object.__setattr__(bien_nhan, "chi_so", 9)
+        self.assertEqual(moi.con_tro, (4, gia.at(10)))
+
+    def test_q12_tu_choi_khong_mat_luot(self):
+        from aiomql_engine.autonomous_research_gate import ResearchGateResult, ResearchGateStatus
+
+        tam, _ = self.cho_tiep_noi()
+        luc = gia.at(10) + mau.TICK
+        moi = tam.tiep_noi(luc=luc)
+        dau = self.tuoi(moi, luc)
+        sai = replace(dau["danh_muc"], charged_fees=Decimal("0.00"))
+        for i, du_lieu in ((5, dau), (3, dau), (4, self.tuoi(tam, luc)),
+                           (4, self.tuoi(moi, gia.at(10))), (4, dau | dict(danh_muc=sai)),
+                           (4, dau | dict(danh_muc=None)), (4, dau | dict(cong_bo=luc + mau.TICK))):
+            with self.assertRaises(ValueError):
+                moi.ghi_hold(i, **du_lieu)
+        for ly_do in (Ma.RISK_UNKNOWN, Ma.RISK_BREACH):
+            chan = ResearchGateResult(ResearchGateStatus.DEFER, ly_do)
+            with patch("aiomql_engine.autonomous_candidate_adapter.check_research_event", return_value=chan):
+                with self.assertRaises(ValueError):
+                    moi.ghi_hold(4, **dau)
+        self.assertIsNone(moi.hold_da_ghi())
+        self.assertEqual(moi.con_tro, (3, self.han))
+        self.assertEqual(moi.ghi_hold(4, **dau).chi_so, 4)
+
+    def test_q12_khong_bien_tin_hieu_mua_thanh_hold(self):
+        from aiomql_engine.autonomous_research_gate import check_research_event
+        from aiomql_engine.strategy_signals import Signal
+
+        tam, _ = self.cho_tiep_noi(gia_ke=Decimal("1.1100"))
+        luc = gia.at(10) + mau.TICK
+        moi = tam.tiep_noi(luc=luc)
+        dau = self.tuoi(moi, luc)
+        with patch("aiomql_engine.phien_replay.check_research_event", wraps=check_research_event) as cong:
+            self.assertIs(moi.kiem_tra(4, **dau).reason, Ma.ELIGIBLE)
+        buoc = cong.call_args.args[1]
+        self.assertIs(buoc.replay.steps[4].decision.signal, Signal.BUY)
+        with self.assertRaises(ValueError):
+            moi.ghi_hold(4, **dau)
+        self.assertEqual(moi.con_tro, (3, self.han))
+        self.assertIsNone(moi.hold_da_ghi())
+
+    def test_q12_hai_luong_chi_ghi_mot_lan(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        tam, _ = self.cho_tiep_noi()
+        luc = gia.at(10) + mau.TICK
+        moi = tam.tiep_noi(luc=luc)
+        dau = self.tuoi(moi, luc)
+        hen = Barrier(2, timeout=5)
+
+        def thu(ghi):
+            hen.wait()
+            try:
+                return ghi(4, **dau)
+            except ValueError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as nhom:
+            ket_qua = list(nhom.map(thu, (moi.ghi_hold, moi.ghi_hold)))
+        self.assertCountEqual(ket_qua, [None, moi.hold_da_ghi()])
+        self.assertEqual(moi.con_tro, (4, gia.at(10)))

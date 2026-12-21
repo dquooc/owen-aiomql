@@ -145,12 +145,19 @@ def _ly_do_khoa(buoc: _BuocMo):
 
 @dataclass(frozen=True, slots=True)
 class NhanhTiepNoi:
-    """Con trỏ OPEN đã kết thúc. Chỉ cho kiểm tra cổng của bước kế tiếp."""
+    """Giữ mốc OPEN ban đầu. Con trỏ hiện tại chỉ tiến khi ghi HOLD thành công."""
 
     chi_so: int
     moc: datetime
     pham_vi: PortfolioScope
     kiem_tra: Callable[..., ResearchGateResult]
+    ghi_hold: Callable[..., BienNhanHold] | None = None
+    hold_da_ghi: Callable[[], BienNhanHold | None] | None = None
+
+    @property
+    def con_tro(self) -> tuple[int, datetime]:
+        dau = self.hold_da_ghi() if self.hold_da_ghi else None
+        return (dau.chi_so, dau.moc_sau) if dau else (self.chi_so, self.moc)
 
 
 @dataclass(frozen=True, slots=True)
@@ -423,19 +430,22 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                 except (ValueError, TypeError, AttributeError, ArithmeticError):
                     return BaoCaoBuoc(TrangThaiBuoc.TU_CHOI, CandidateAdapterReason.INVALID_EVIDENCE)
 
+        def xac_minh_hold(i, tam, buoc):
+            _can(buoc is not None and tam.verified_flat)
+            tin = buoc.replay.steps[i].decision
+            _can(tin.signal is Signal.HOLD and tin.reason is SignalReason.NO_CROSSOVER)
+            kq = danh_gia(tam, buoc, du_lieu_gia(buoc))
+            _can(kq.gate.status is ResearchGateStatus.ALLOW and kq.reason is EntryEligibilityReason.HOLD_SIGNAL
+                 and kq.plan is not None and kq.plan.disposition is PlanDisposition.HOLD)
+            return BienNhanHold(i, tam.latest_considered_close_at, tin.decision_at, buoc.key,
+                               buoc.considered_at, kq.plan.reason, kq.reason, lich_su)
+
         def ghi_hold(i, **du_lieu):
             # Nhánh ghi thành công đầu tiên giữ quyền tiến mốc của phiên.
             nonlocal nhanh_chinh
             with khoa_ghi:
                 tam, buoc = chuan_bi(i, **du_lieu)
-                _can(buoc is not None and tam.verified_flat)
-                tin = buoc.replay.steps[i].decision
-                _can(tin.signal is Signal.HOLD and tin.reason is SignalReason.NO_CROSSOVER)
-                kq = danh_gia(tam, buoc, du_lieu_gia(buoc))
-                _can(kq.gate.status is ResearchGateStatus.ALLOW and kq.reason is EntryEligibilityReason.HOLD_SIGNAL
-                     and kq.plan is not None and kq.plan.disposition is PlanDisposition.HOLD)
-                dau = BienNhanHold(i, tam.latest_considered_close_at, tin.decision_at, buoc.key,
-                                   buoc.considered_at, kq.plan.reason, kq.reason, lich_su)
+                dau = xac_minh_hold(i, tam, buoc)
                 ban_sao = deepcopy(dau)
                 cac_hold.append(dau)
                 nhanh_chinh = nhanh
@@ -565,22 +575,49 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                               replay.parameters.long_window + 1)
                 pham_vi_moi = deepcopy(goc.portfolio.scope)
 
+                dau_hold = None
+
+                def chuan_bi_buoc_ke(j, *, danh_muc, quan_sat, cong_bo, considered_at):
+                    _can(type(j) is int and j == i and _utc(quan_sat) and _utc(cong_bo)
+                         and _utc(considered_at) and luc <= quan_sat <= cong_bo <= considered_at <= as_of)
+                    _can(type(danh_muc) is PortfolioSnapshot and danh_muc.scope is pham_vi_moi
+                         and _exact(pham_vi_moi) == _exact(goc.portfolio.scope)
+                         and _utc(danh_muc.as_of) and danh_muc.as_of == considered_at)
+                    PortfolioSnapshot.__post_init__(danh_muc)
+                    # Chỉ cập nhật phạm vi đã xác thực và thời điểm trên danh mục Q05.
+                    doi_chieu = replace(goc.portfolio, scope=pham_vi_moi, as_of=considered_at)
+                    _can(_exact(danh_muc) == _exact(doi_chieu))
+                    tam = replace(goc, portfolio=doi_chieu, portfolio_observed_at=quan_sat,
+                                  portfolio_available_at=cong_bo, as_of=considered_at)
+                    return tam, su_kien(i, considered_at)
+
                 def kiem_tra_buoc_ke(j, *, danh_muc, quan_sat, cong_bo, considered_at):
                     with khoa_ghi:
-                        _can(type(j) is int and j == i and _utc(quan_sat) and _utc(cong_bo)
-                             and _utc(considered_at) and luc <= quan_sat <= cong_bo <= considered_at <= as_of)
-                        _can(type(danh_muc) is PortfolioSnapshot and danh_muc.scope is pham_vi_moi
-                             and _exact(pham_vi_moi) == _exact(goc.portfolio.scope)
-                             and _utc(danh_muc.as_of) and danh_muc.as_of == considered_at)
-                        PortfolioSnapshot.__post_init__(danh_muc)
-                        # Chỉ cập nhật phạm vi đã xác thực và thời điểm trên danh mục Q05.
-                        doi_chieu = replace(goc.portfolio, scope=pham_vi_moi, as_of=considered_at)
-                        _can(_exact(danh_muc) == _exact(doi_chieu))
-                        tam = replace(goc, portfolio=doi_chieu, portfolio_observed_at=quan_sat,
-                                      portfolio_available_at=cong_bo, as_of=considered_at)
-                        return check_research_event(tam, su_kien(i, considered_at))
+                        if dau_hold is not None:
+                            _can(type(j) is int and j == i)
+                            return ResearchGateResult(ResearchGateStatus.SKIP,
+                                                      ResearchGateReason.DUPLICATE_OR_OLDER_CLOSE)
+                        tam, buoc = chuan_bi_buoc_ke(j, danh_muc=danh_muc, quan_sat=quan_sat,
+                                                     cong_bo=cong_bo, considered_at=considered_at)
+                        return check_research_event(tam, buoc)
 
-                ket_qua = NhanhTiepNoi(dang_mo.chi_so, moc, pham_vi_moi, kiem_tra_buoc_ke)
+                def hold_da_ghi():
+                    with khoa_ghi:
+                        return deepcopy(dau_hold)
+
+                def ghi_hold_ke(j, **du_lieu):
+                    nonlocal dau_hold
+                    with khoa_ghi:
+                        _can(dau_hold is None)
+                        tam, buoc = chuan_bi_buoc_ke(j, **du_lieu)
+                        dau = xac_minh_hold(i, tam, buoc)
+                        ban_sao = deepcopy(dau)
+                        # Một lần ghi giữ cả mốc và lý do, tách khỏi lịch sử nhánh cũ.
+                        dau_hold = dau
+                        return ban_sao
+
+                ket_qua = NhanhTiepNoi(dang_mo.chi_so, moc, pham_vi_moi, kiem_tra_buoc_ke,
+                                       ghi_hold_ke, hold_da_ghi)
                 da_tiep_noi = True
                 return ket_qua
 

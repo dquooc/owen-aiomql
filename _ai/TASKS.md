@@ -28,6 +28,14 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
   HANDOFF 28/50 dòng, 53 liên kết tương đối và 5 neo hợp lệ. Git theo dõi đủ, không bỏ qua tệp.
   Kiểm tra diff đạt. Không chạy test chương trình vì chỉ đổi tài liệu.
 
+## OWE-54
+
+- REVIEW · Ưu tiên 1 · Q12 gỡ chặn HOLD trên Q11. Nhánh `work-owe54`
+  từ `95c94e485c4cce70e5a32466f505ee6667835447`.
+- `src/aiomql_engine/phien_replay.py`, `tests/offline/test_phien_replay.py` và
+  `_ai/{RULES,DECISIONS,TASKS,HANDOFF}.md`. Chỉ ghi một HOLD theo Q09 sau đối chiếu Q11.
+  Giữ khóa cũ và từ chối mọi bước khác. Đạt 87/87 ca chọn lọc (4 mới) với seccomp. Chờ Dots duyệt.
+
 ## OWE-DOC-03
 
 - DONE · `2c2f512` · Ưu tiên 1 · Sau OWE-53 · `docs/owe-doc-03` từ `90645dda329305161ad6e84678cd40d33fb28330`.
@@ -167,8 +175,3 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 - BLOCKED · Cần Quốc phê duyệt kiến trúc lưu bền, xác minh lịch sử và chống xử lý trùng.
   Chưa giao triển khai, chưa có commit hay kiểm thử phục hồi. Kiểm tra từ chối nhập
   trạng thái phiên cũ không chứng minh khả năng phục hồi.
-
-## Xử lý HOLD trên nhánh tiếp nối Q11
-
-- BLOCKED · Q11 chỉ cho kiểm tra cổng. Chờ Quốc duyệt trước khi nối với Q09
-  để ghi HOLD thủ công trên nhánh tiếp nối. Chưa triển khai.

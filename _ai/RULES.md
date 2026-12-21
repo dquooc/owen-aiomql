@@ -7,7 +7,11 @@
   Dots đọc diff và log, yêu cầu sửa nếu cần, nghiệm thu và báo cáo.
 - Codex lập trình, kiểm thử, ghi bằng chứng và báo giới hạn. Tự xử lý các bước kỹ thuật
   thông thường, có thể đảo ngược trong phạm vi được giao, kể cả khi chủ dự án vắng mặt.
-- Khi gặp quyết định vượt quyền, dừng phần phụ thuộc, nêu bằng chứng, tác động và lựa chọn.
+- Trong phạm vi đã duyệt, chọn phương án kỹ thuật thận trọng nhất, không hỏi lại điều đã chốt.
+  Chỉ báo kết quả quan trọng, điểm chặn thực tế hoặc việc cần quyết định. Áp dụng mục
+  Checkpoint & Auto Resume bên dưới, giữ lịch 15 phút hiện có và HANDOFF tối đa 50 dòng.
+- Ghi BLOCKED cho việc mới vượt phạm vi nghiệp vụ đã duyệt. Dừng phần phụ thuộc,
+  nêu bằng chứng, tác động và lựa chọn.
   Tiếp tục phần độc lập an toàn nếu có. Không tự mở việc trùng để duy trì hoạt động.
 - Dots phân công song song khi các tệp và phụ thuộc độc lập. Mỗi nhánh có commit cha rõ ràng.
   Dots điều phối một lượt cập nhật TASKS và HANDOFF cuối cùng, giữ cả việc đang chạy và điểm nghẽn.

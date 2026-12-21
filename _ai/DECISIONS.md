@@ -102,3 +102,13 @@ Khi thay đổi, giữ mục cũ, ghi trạng thái và mã thay thế ở cả 
   Kiểm tra bước tiếp phải qua cổng với dữ liệu tươi. Không lưu bền hay tự động giao dịch.
 - OWE-49/49b · DONE · Dots nghiệm thu tại `d4810a0`, 84/84 ca chọn lọc.
   Nhánh chỉ kiểm tra cổng, giữ chính xác nội dung danh mục Q05.
+
+## Q12 — Một HOLD thủ công trên nhánh Q11
+
+- Quốc duyệt ngày 22/12/2026 lúc 01:16 ICT, `Sentinel_491620aac8cc8191b252c1f095ee8fd4`.
+  Bổ sung Q11 để ghi nhận bước liền kề khi Q09 xác nhận HOLD. OWE-54 từ `95c94e4`.
+- Chỉ nhánh tiếp nối được ghi một lần trong bộ nhớ, dưới khóa phiên. Phải kiểm tra lại
+  danh mục Q05, thời điểm UTC, nguồn đã công bố, cổng, tín hiệu và kế hoạch NO_ACTION.
+  Giữ nguyên mốc nếu bị chặn, thiếu căn cứ hay không phải HOLD.
+- Giữ lịch sử, sổ, phí, chính sách và rủi ro. Không mở khóa nhánh cũ, cấp lại KNOWN,
+  tạo OPEN, intent hay giao dịch. Không tự xử lý bước sau HOLD hoặc lưu bền.
