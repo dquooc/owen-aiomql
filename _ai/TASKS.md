@@ -34,6 +34,8 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
   `_ai/{DECISIONS,TASKS,HANDOFF}.md`. Cấp một nhánh chỉ kiểm tra cổng sau Q05 của OPEN mới.
   Giữ khóa cũ, mốc, sổ và rủi ro. Không tự xét, không nhảy bước hoặc dùng nguồn thay thế.
 - Đạt 83/83 ca chọn lọc (6 mới) với Python 3.13 và seccomp. Chờ Dots duyệt diff và log.
+- OWE-49b · REVIEW từ `2d2f5cc`. Đối chiếu toàn bộ danh mục Q05, kể cả biểu diễn Decimal.
+  Đạt 84/84 ca chọn lọc (gồm 83 ca trên). Chỉ đổi phạm vi đã xác thực và thời điểm.
 
 ## OWE-47
 

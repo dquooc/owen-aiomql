@@ -571,8 +571,12 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                              and _utc(considered_at) and luc <= quan_sat <= cong_bo <= considered_at <= as_of)
                         _can(type(danh_muc) is PortfolioSnapshot and danh_muc.scope is pham_vi_moi
                              and _exact(pham_vi_moi) == _exact(goc.portfolio.scope)
-                             and danh_muc.processed_fills == goc.processed_fills and danh_muc.as_of == considered_at)
-                        tam = replace(goc, portfolio=danh_muc, portfolio_observed_at=quan_sat,
+                             and _utc(danh_muc.as_of) and danh_muc.as_of == considered_at)
+                        PortfolioSnapshot.__post_init__(danh_muc)
+                        # Chỉ cập nhật phạm vi đã xác thực và thời điểm trên danh mục Q05.
+                        doi_chieu = replace(goc.portfolio, scope=pham_vi_moi, as_of=considered_at)
+                        _can(_exact(danh_muc) == _exact(doi_chieu))
+                        tam = replace(goc, portfolio=doi_chieu, portfolio_observed_at=quan_sat,
                                       portfolio_available_at=cong_bo, as_of=considered_at)
                         return check_research_event(tam, su_kien(i, considered_at))
 

@@ -1449,3 +1449,22 @@ class KiemTraPhien(unittest.TestCase):
             self.assertIs(tam.chot_khop(**self.dau_vao_chot(tam)).suc_khoe, suc_khoe)
             with self.assertRaises(ValueError):
                 tam.tiep_noi(luc=gia.at(10))
+
+    def test_tiep_noi_chi_cho_doi_thoi_diem_danh_muc(self):
+        from aiomql_engine.simulated_portfolio import ValuationStatus
+
+        tam, _ = self.cho_tiep_noi()
+        luc = gia.at(10) + mau.TICK
+        moi = tam.tiep_noi(luc=luc)
+        dau = self.tuoi(moi, luc + mau.TICK)
+        goc = dau["danh_muc"]
+        for truong, gia_tri in (("balance", goc.balance + 1), ("equity", goc.equity + 1),
+                                ("charged_fees", Decimal("1")), ("valuation_status", ValuationStatus.VALUED),
+                                ("charged_fees", Decimal("0.00"))):
+            with self.subTest(truong=truong, gia_tri=gia_tri):
+                # Giữ nguyên phạm vi, sổ và thời điểm, chỉ sửa một trường sau khi tạo.
+                sai = replace(goc)
+                object.__setattr__(sai, truong, gia_tri)
+                with self.assertRaises(ValueError):
+                    moi.kiem_tra(4, **(dau | dict(danh_muc=sai)))
+        self.assertIs(moi.kiem_tra(4, **dau).reason, Ma.ELIGIBLE)
