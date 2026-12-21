@@ -1,20 +1,16 @@
 # Bàn giao hiện hành
 
-Cập nhật 2026-12-21 18:05 UTC · A78, replay offline.
+Cập nhật 2026-12-21 18:06 UTC · A78, replay offline.
 Nhánh `development/owen-a78-offline` · [PR 10](https://github.com/dquooc/owen-aiomql/pull/10) đang nháp.
 
 ## Mốc đã nghiệm thu
 
-[OWE-47](TASKS.md#owe-47) · DONE · `a29bb1db68829f521f3843e079e77345371445a1`.
-Dots duyệt 1/1 ca chọn lọc trên Python 3.13 với seccomp. BID và ASK công bố đợt liền kề
-sau Q05, cả nhánh chính và nhánh cũ vẫn khóa. Không chạy lại test khi công bố.
-Mã sản phẩm giữ nguyên tại `4be2db2`.
+[OWE-49 và 49b](TASKS.md#owe-49) · DONE · `2d2f5cc` → `d4810a0fa363a8860a26f5e0e4b7c4763dd20647`.
+Dots duyệt 84/84 ca chọn lọc Python 3.13 với seccomp, gồm 83 ca trước. Không chạy lại khi công bố.
+Q11 cấp một lần trong bộ nhớ để kiểm tra cổng với danh mục Q05 được đối chiếu chính xác.
 
 ## Giới hạn và bước tiếp
 
-- Quốc duyệt Q11. [OWE-49](TASKS.md#owe-49) · REVIEW · `work-owe49` từ `ca905ca`.
-  OWE-49b từ `2d2f5cc` đối chiếu chính xác danh mục Q05. Đạt 84/84 ca chọn lọc.
-  Chờ Dots duyệt, chưa công bố.
-- Cấp một lần trong bộ nhớ, chỉ kiểm tra cổng bước liền kề với danh mục tươi.
-  Đợt trước lúc kết thúc hoặc thiếu chứng cứ vẫn bị chặn. Không mở khóa nhánh cũ,
-  cấp lại KNOWN, tiến mốc, xử lý HOLD/OPEN tiếp theo hay lưu bền.
+- Nhánh cũ vẫn khóa. Không cấp lại KNOWN, tiến mốc hay xử lý HOLD/OPEN tiếp theo.
+- Phục hồi xuyên tiến trình bị chặn vì cần phê duyệt kiến trúc.
+- Tiếp theo kiểm thử hai kế hoạch OPEN khai báo trước trong A67 và ranh giới tạo phiên mới.

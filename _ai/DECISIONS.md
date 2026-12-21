@@ -100,3 +100,5 @@ Khi thay đổi, giữ mục cũ, ghi trạng thái và mã thay thế ở cả 
 - Giữ danh mục, sổ, phí, lịch sử, chính sách và rủi ro. Cấm tiếp nối sau FILLED, UNKNOWN
   hoặc BREACH. Không cấp KNOWN. Cấp nhánh không xét bước hay chạy pipeline.
   Kiểm tra bước tiếp phải qua cổng với dữ liệu tươi. Không lưu bền hay tự động giao dịch.
+- OWE-49/49b · DONE · Dots nghiệm thu tại `d4810a0`, 84/84 ca chọn lọc.
+  Nhánh chỉ kiểm tra cổng, giữ chính xác nội dung danh mục Q05.

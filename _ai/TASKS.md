@@ -29,12 +29,12 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 
 ## OWE-49
 
-- REVIEW · Ưu tiên 1 · Q11 sau OWE-48 · `work-owe49` từ `ca905ca045e6d47107ac9329af2bb8728453e0a6`.
+- DONE · Ưu tiên 1 · Q11 sau OWE-48 · `work-owe49` từ `ca905ca045e6d47107ac9329af2bb8728453e0a6`.
 - `src/aiomql_engine/phien_replay.py`, `tests/offline/test_phien_replay.py`,
   `_ai/{DECISIONS,TASKS,HANDOFF}.md`. Cấp một nhánh chỉ kiểm tra cổng sau Q05 của OPEN mới.
   Giữ khóa cũ, mốc, sổ và rủi ro. Không tự xét, không nhảy bước hoặc dùng nguồn thay thế.
-- Đạt 83/83 ca chọn lọc (6 mới) với Python 3.13 và seccomp. Chờ Dots duyệt diff và log.
-- OWE-49b · REVIEW từ `2d2f5cc`. Đối chiếu toàn bộ danh mục Q05, kể cả biểu diễn Decimal.
+- Đạt 83/83 ca chọn lọc (6 mới) với Python 3.13 và seccomp. Dots duyệt tại `d4810a0`.
+- OWE-49b · DONE từ `2d2f5cc`. Đối chiếu toàn bộ danh mục Q05, kể cả biểu diễn Decimal.
   Đạt 84/84 ca chọn lọc (gồm 83 ca trên). Chỉ đổi phạm vi đã xác thực và thời điểm.
 
 ## OWE-47
@@ -141,3 +141,9 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
   không tính lại tín hiệu, không tiến mốc và không suy ra nguồn đầy đủ.
 - Dots đã duyệt 75/75 test offline gồm 6 lịch công bố, 3 đối chứng, 33 A62 và 33 A60.
 - OWE-26 đã xác minh công bố đúng SHA trên [PR 10](https://github.com/dquooc/owen-aiomql/pull/10), không chạy lại test. Dots duyệt thử thiết kế ở OWE-27.
+
+## Phục hồi xuyên tiến trình
+
+- BLOCKED · Cần Quốc phê duyệt kiến trúc lưu bền, xác minh lịch sử và chống xử lý trùng.
+  Chưa giao triển khai, chưa có commit hay kiểm thử phục hồi. Kiểm tra từ chối nhập
+  trạng thái phiên cũ không chứng minh khả năng phục hồi.
