@@ -29,12 +29,12 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 
 ## OWE-33
 
-- REVIEW · Ưu tiên 1 · Q09 sau OWE-32 · `work-owe33` từ `e6d177fecfb53cadaad341600498731a18b3fa36`.
+- DONE · Ưu tiên 1 · Q09 sau OWE-32 · `work-owe33` từ `e6d177fecfb53cadaad341600498731a18b3fa36`.
 - OWE-33b cập nhật mốc phiên đúng một lần cho từng HOLD đã xác minh. Giữ mốc nếu sai bằng chứng, thiếu bước hoặc bị chặn.
 - `src/aiomql_engine/phien_replay.py`, `tests/offline/test_phien_replay.py`, `docs/autonomous_plans.md`,
   `_ai/{DECISIONS,TASKS,HANDOFF}.md`.
 - Đạt 55/55 ca chọn lọc với seccomp, gồm 21 ca phiên (9 mới), 10 adapter, 9 cổng và 15 pipeline.
-  Sửa tiếp từ `fddecc2`, chờ Dots duyệt diff và log. Không cộng lại 52 ca trước.
+  Dots đã duyệt diff và log `fddecc2` → `5f8633330b4fb1f2441a92839096145cfc02cf39`. Không cộng lại 52 ca trước.
 
 ## OWE-31
 

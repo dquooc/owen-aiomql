@@ -75,5 +75,6 @@ Khi thay đổi, giữ mục cũ, ghi trạng thái và mã thay thế ở cả 
 - ALLOW chỉ đánh giá cổng. Cho phép chủ động xử lý bước liền kề sau Q06 để ghi nhận
   HOLD thực sự đúng một lần trong phiên mới. Phải giữ bằng chứng đúng thời điểm,
   đúng phiên, danh mục tươi và KNOWN có sẵn. Thiếu căn cứ hoặc bị chặn thì giữ mốc.
-- Có hiệu lực về nguyên tắc. [OWE-33](TASKS.md#owe-33) từ `e6d177f` chờ nghiệm thu kỹ thuật.
+- Có hiệu lực. [OWE-33](TASKS.md#owe-33) và OWE-33b đã nghiệm thu tại `5f8633330b4fb1f2441a92839096145cfc02cf39`.
+  Mỗi HOLD tiến mốc một lần dưới khóa chung trong bộ nhớ phiên, không lưu bền.
   Không cấp lại KNOWN, không tự xử lý bước khác hoặc mở giao dịch.
