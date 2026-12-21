@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from decimal import DecimalException
 
 from . import simulated_fills as a65
+from . import simulated_portfolio as a66
 from .autonomous_state import PendingScenario
 from .historical_bars import HistoricalSeries
 
@@ -31,3 +32,25 @@ def mo_phong_khop(
 
     # A65 chọn nến đầu tiên rồi kiểm tra bằng chứng theo hạn gốc.
     return a65.simulate_fill(cho.intent, chuoi, window=cho.window, costs=cho.costs)
+
+
+def chieu_danh_muc(
+    cho: PendingScenario, chuoi: HistoricalSeries, *, luc: datetime, gia_dinh_gia: a66.ValuationMark | None,
+) -> tuple[a65.FillOutcome | None, a66.PortfolioSnapshot | None]:
+    """Chiếu từ danh mục gốc tại hạn của kịch bản, không quyết toán trạng thái.
+
+    Trước hạn trả (None, None). Khi không khớp, giữ nguyên kết quả A65
+    và không tạo danh mục mới. Chỉ A66 sử dụng giá định giá khi có khớp.
+    """
+    ket_qua = mo_phong_khop(cho, chuoi, luc=luc)
+    if ket_qua is None or ket_qua.status is not a65.FillStatus.FILLED:
+        return ket_qua, None
+
+    goc = cho.candidate.portfolio_before
+    giao_dich = a66.AccountingFill(
+        outcome=ket_qua, action=cho.accounting_action, account_scope=goc.account_scope,
+    )
+    danh_muc = a66.account_portfolio(
+        goc.scope, goc.processed_fills + (giao_dich,), as_of=cho.settlement_horizon, mark=gia_dinh_gia,
+    )
+    return ket_qua, danh_muc

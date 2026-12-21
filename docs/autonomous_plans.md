@@ -187,3 +187,16 @@ Chiếu lại từ cùng đầu vào cho cùng kết quả. Bằng chứng trễ
 SELL tốt hơn đề xuất dẫn đến NO_FILL trong hai ca còn lại.
 Test không quyết định thời điểm xóa pending, chuyển mốc hay đánh giá
 rủi ro sau khớp. Không dùng cho giao dịch thật hoặc demo.
+
+## OWE-09 — Chiếu danh mục chỉ đọc
+
+`khop_kich_ban_cho.chieu_danh_muc(cho, chuoi, luc=..., gia_dinh_gia=...)`
+trả cặp kết quả A65 và danh mục A66. Trước hạn cả hai đều là `None`.
+Với `NO_FILL`, hàm giữ nguyên lý do và không tạo danh mục mới. Với
+`FILLED`, hàm dùng danh mục gốc của candidate và hạn của pending,
+kể cả khi gọi muộn. Bên gọi phải truyền giá định giá hoặc `None`.
+Vị thế mở thiếu giá hoặc nhận giá sau hạn vẫn chưa có equity tại hạn.
+
+Các ca OPEN và CLOSE_FULL từ OWE-07 (`bee0184`) đã chuyển sang gọi hàm này.
+Nhóm 11 module offline đạt 221/221 trên Python 3.13. Phép chiếu không
+quyết toán, xóa pending, đổi mốc controller hoặc đánh giá rủi ro sau khớp.

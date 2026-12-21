@@ -1,6 +1,7 @@
 """Chiếu một kịch bản chờ đã gắn lên danh mục giả lập ban đầu."""
 
 import unittest
+from copy import copy
 from dataclasses import replace
 from decimal import Decimal
 from unittest.mock import patch
@@ -13,26 +14,13 @@ from aiomql_engine.autonomous_plans import TradeAction
 from aiomql_engine.historical_bars import PriceBasis
 from aiomql_engine.strategy_signals import Signal
 from aiomql_engine import simulated_portfolio as a66
-from aiomql_engine.khop_kich_ban_cho import mo_phong_khop
+from aiomql_engine import khop_kich_ban_cho as mo_phong
 from aiomql_engine.simulated_fills import FillReason, FillStatus
 
 
 class PhepChieu(unittest.TestCase):
     def chieu(self, chuoi, luc):
-        """Luôn tính lại tại hạn gốc, không dùng kết quả lần trước."""
-        cho = self.goc.pending
-        ket_qua = mo_phong_khop(cho, chuoi, luc=luc)
-        if ket_qua is None or ket_qua.status is not FillStatus.FILLED:
-            return ket_qua, None
-
-        goc = self.goc.portfolio
-        giao_dich = a66.AccountingFill(
-            outcome=ket_qua, action=cho.accounting_action, account_scope=goc.account_scope,
-        )
-        danh_muc = a66.account_portfolio(
-            goc.scope, goc.processed_fills + (giao_dich,), as_of=cho.settlement_horizon, mark=None,
-        )
-        return ket_qua, danh_muc
+        return mo_phong.chieu_danh_muc(self.goc.pending, chuoi, luc=luc, gia_dinh_gia=None)
 
 
 class KiemTraVongDoi(PhepChieu):
@@ -49,6 +37,51 @@ class KiemTraVongDoi(PhepChieu):
         self.assertEqual(repr(self.goc), self.truoc)
         self.assertEqual(self.goc.portfolio.processed_fills, ())
         self.assertIsNone(self.goc.portfolio.position)
+
+    def test_gia_chi_duoc_dung_neu_co_tai_han_goc(self):
+        gia = a66.ValuationMark(
+            symbol="EURUSD", price_basis=PriceBasis.BID, price=Decimal("1.1022"),
+            observed_at=self.han, available_at=self.han, provenance="synthetic-bid",
+        )
+        chuoi = self.nen.series()
+        luc = self.han + self.buoc
+        cho = self.goc.pending
+        ket_qua, co_gia = mo_phong.chieu_danh_muc(cho, chuoi, luc=luc, gia_dinh_gia=gia)
+        tre, chua_co_gia = mo_phong.chieu_danh_muc(
+            cho, chuoi, luc=luc, gia_dinh_gia=replace(gia, available_at=luc),
+        )
+        self.assertEqual(ket_qua, tre)
+        self.assertIs(co_gia.mark, gia)
+        self.assertEqual(co_gia.equity, Decimal("10018.75"))
+        self.assertEqual(chua_co_gia.as_of, self.han)
+        self.assertIs(chua_co_gia.valuation_reason, a66.ValuationReason.UNAVAILABLE_MARK)
+        self.assertIsNone(chua_co_gia.equity)
+        self.assertEqual(chua_co_gia.processed_fills, co_gia.processed_fills)
+
+    def test_bat_buoc_truyen_gia_va_dung_ma(self):
+        cho = self.goc.pending
+        chuoi = self.nen.series()
+        with self.assertRaises(TypeError):
+            mo_phong.chieu_danh_muc(cho, chuoi, luc=self.han)
+        gia = a66.ValuationMark(
+            symbol="OTHER", price_basis=PriceBasis.BID, price=Decimal("1.1022"),
+            observed_at=self.han, available_at=self.han, provenance="synthetic-other",
+        )
+        with self.assertRaises(ValueError):
+            mo_phong.chieu_danh_muc(cho, chuoi, luc=self.han, gia_dinh_gia=gia)
+
+    def test_khong_hach_toan_khi_kich_ban_bi_sua(self):
+        chuoi = self.nen.series()
+        for truong, gia_tri in (
+            ("accounting_action", a66.AccountingAction.CLOSE),
+            ("settlement_horizon", self.han + self.buoc),
+            ("intent_result", None),
+        ):
+            cho = copy(self.goc.pending)
+            object.__setattr__(cho, truong, gia_tri)
+            with self.subTest(truong=truong), patch.object(a66, "account_portfolio", side_effect=AssertionError):
+                with self.assertRaises(ValueError):
+                    mo_phong.chieu_danh_muc(cho, chuoi, luc=self.han, gia_dinh_gia=None)
 
     def test_truoc_han_chua_hach_toan(self):
         with patch.object(a66, "account_portfolio", side_effect=AssertionError):
@@ -83,6 +116,7 @@ class KiemTraVongDoi(PhepChieu):
         self.assertEqual(danh_muc.position.entry_price, Decimal("1.1012"))
         self.assertEqual(danh_muc.charged_fees, Decimal("1.25"))
         self.assertEqual(danh_muc.balance, Decimal("9998.75"))
+        self.assertIs(danh_muc.valuation_reason, a66.ValuationReason.MISSING_MARK)
         self.assertIsNone(danh_muc.equity)
         self.assertFalse(danh_muc.post_fill_risk_validated)
 
