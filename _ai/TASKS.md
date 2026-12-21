@@ -29,12 +29,13 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 
 ## OWE-37
 
-- REVIEW · Ưu tiên 1 · Q10 sau OWE-36 · `work-owe37` từ `d1c3e39faa10adb16b702a66907c3dd1f3fae155`.
+- DONE · Ưu tiên 1 · Q10 sau OWE-36 · `work-owe37` từ `d1c3e39faa10adb16b702a66907c3dd1f3fae155`.
 - Gắn một pending OPEN và tiến mốc cùng lúc. Lỗi giữ nguyên phiên, không khớp hoặc gửi lệnh.
 - `src/aiomql_engine/phien_replay.py`, `tests/offline/test_phien_replay.py`, `docs/autonomous_plans.md`,
   `_ai/{DECISIONS,TASKS,HANDOFF}.md`.
 - OWE-37b từ `98d4a99` giữ đúng RiskPolicy chung cho các nhánh. Kiểm tra lại bản sao pending.
-  Đạt 96/96 ca chọn lọc với seccomp (4 thêm sau 92 ca). Chờ Dots duyệt diff và log.
+  Đạt 96/96 ca chọn lọc với seccomp (11 mới, không cộng lại 92 ca).
+  Dots đã duyệt cả hai diff và log tại `986e6856b1b3104cd0a03b081a904a6b848dd4e2`.
 
 ## OWE-35
 

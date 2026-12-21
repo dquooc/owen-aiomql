@@ -86,4 +86,5 @@ Khi thay đổi, giữ mục cũ, ghi trạng thái và mã thay thế ở cả 
   trong phiên phẳng sau NO_FILL thủ công, kể cả sau HOLD. Chỉ gắn một pending và tiến mốc
   cùng lúc khi đúng nguồn, danh mục, thời điểm, bằng chứng rủi ro, cửa sổ và phí tường minh.
 - Từ chối thì giữ mốc, chỉ nộp lại thủ công. Không cấp KNOWN, khớp, quyết toán hay gửi lệnh.
-- Hiệu lực trong bộ nhớ phiên. OWE-37 từ `d1c3e39` chờ nghiệm thu kỹ thuật.
+- Hiệu lực trong bộ nhớ phiên. [OWE-37](TASKS.md#owe-37) và OWE-37b đã nghiệm thu tại
+  `986e6856b1b3104cd0a03b081a904a6b848dd4e2`. Đạt 96/96 ca chọn lọc, giữ nguyên RiskPolicy.
