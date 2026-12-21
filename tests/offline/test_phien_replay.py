@@ -1,0 +1,193 @@
+"""Phiên mới từ nến tổng hợp, không nhập lại lịch sử controller."""
+
+from contextlib import ExitStack
+from dataclasses import FrozenInstanceError, replace
+from decimal import Decimal
+import unittest
+from unittest.mock import patch
+
+import test_autonomous_decision_pipeline as mau
+import test_entry_eligibility as gia
+import test_simulated_fills as khop
+from aiomql_engine import causal_replay, simulated_intents
+from aiomql_engine.autonomous_research_gate import ResearchGateReason as Ma
+from aiomql_engine.autonomous_state import RiskHealth
+from aiomql_engine.historical_bars import HistoricalSeries
+from aiomql_engine.phien_replay import tao_phien
+from aiomql_engine.simulated_portfolio import account_portfolio
+
+
+class KiemTraPhien(unittest.TestCase):
+    def setUp(self):
+        self.bo = mau.AutonomousDecisionPipelineTests()
+        self.bo.setUp()
+        self.args = self.bo.inputs()
+        self.goc = self.args["state"]
+        self.han = gia.at(9)
+        bid, _ = gia.market(gia.BUY + ("1.1000",) * 5, cutoff=gia.at(11))
+        self.nguon = HistoricalSeries(symbol=bid.symbol, timeframe=bid.timeframe,
+                                     price_basis=bid.price_basis, bars=bid.bars)
+        self.tham_so = dict(parameters=self.args["event"].key.parameters, as_of=gia.at(10))
+        self.nen = khop.SimulatedFillTests()
+        self.nen.setUp()
+        self.nen.now = gia.at(6)
+        self.chuoi = self.nen.series(("1.1000", "1.0990", "1.1050"))
+
+    def tao_cho(self, phien):
+        dau = self.args | dict(event=phien.su_kien, bid=phien.bid)
+        dau["candidate_result"] = mau.adapt_research_event(
+            self.goc, phien.su_kien, bid=phien.bid, ask=dau["ask"], entry_policy=dau["entry_policy"],
+            stop_policy=dau["stop_policy"], max_exit_signal_age=mau.FRAME, provenance="synthetic")
+        ket_qua = mau.run_decision_pipeline(**dau)
+        dk = self.bo.dieu_kien(dau)
+        dk["window"] = replace(dk["window"], end_at=self.han)
+        cho = mau.pipeline.tao_kich_ban_cho(self.goc, ket_qua, **dk)
+        self.assertIsNotNone(cho)
+        return cho
+
+    def ket_thuc(self, nguon=None):
+        phien = tao_phien(self.goc, nguon or self.nguon, **self.tham_so)
+        cho = self.tao_cho(phien)
+        return phien.gan_cho(cho).ket_thuc(cho, self.chuoi, luc=self.han, ly_do="Đã đối chiếu")
+
+    def tuoi(self, phien, luc):
+        return dict(danh_muc=account_portfolio(phien.pham_vi, (), as_of=luc, mark=None),
+                    quan_sat=luc, cong_bo=luc, considered_at=luc)
+
+    def test_ghi_tuan_tu_va_chi_thu_cong_o_buoc_moi(self):
+        phien = self.ket_thuc()
+        tuoi = self.tuoi(phien, gia.at(10))
+        self.assertIs(phien.kiem_tra(3, **tuoi).reason, Ma.MISSING_PREDECESSOR)
+        with ExitStack() as chan:
+            for ham in ("strategy_signals._crossover", "causal_replay.evaluate_sma_crossover",
+                        "causal_replay.run_sma_replay", "simulated_intents.evaluate_risk",
+                        "risk_evaluation.evaluate_risk", "autonomous_decision_pipeline.run_decision_pipeline",
+                        "autonomous_decision_pipeline.build_autonomous_intent", "simulated_fills.simulate_fill",
+                        "simulated_portfolio.account_portfolio", "autonomous_state.AutonomousState.__post_init__"):
+                chan.enter_context(patch("aiomql_engine." + ham, side_effect=AssertionError))
+            bay = phien.ghi_dau(1)
+            tam = bay.ghi_dau(2)
+        self.assertEqual(phien.lich_su, ())
+        self.assertEqual([d.moc_sau for d in tam.lich_su], [gia.at(7), gia.at(8)])
+        self.assertIs(tam.lich_su[0], bay.lich_su[0])
+        with self.assertRaises(FrozenInstanceError):
+            tam.lich_su[0].moc_sau = self.han
+        with patch.object(simulated_intents, "evaluate_risk", wraps=simulated_intents.evaluate_risk) as risk:
+            self.assertIs(tam.kiem_tra(3, **self.tuoi(tam, self.han)).reason, Ma.ELIGIBLE)
+            self.assertIs(tam.kiem_tra(3, **tuoi).reason, Ma.ELIGIBLE)
+            self.assertIs(tam.kiem_tra(4, **tuoi).reason, Ma.MISSING_PREDECESSOR)
+            risk.assert_not_called()
+        self.assertEqual(len(tam.lich_su), 2)
+        self.assertIsNone(self.goc.latest_considered_close_at)
+
+    def test_cam_nhay_lap_dao_va_ghi_dung_han(self):
+        phien = self.ket_thuc()
+        bay = phien.ghi_dau(1)
+        tam = bay.ghi_dau(2)
+        for goc, i in ((phien, 2), (phien, True), (phien, -1), (bay, 1), (tam, 1), (tam, 3), (tam, 5)):
+            with self.assertRaises(ValueError):
+                goc.ghi_dau(i)
+        with self.assertRaises(ValueError):
+            tam.kiem_tra(5, **self.tuoi(tam, gia.at(11)))
+
+    def test_thieu_hoac_tre_khong_dung_nen_sau_thay_the(self):
+        nen = self.nguon.bars
+        for doan in (nen[:6] + nen[7:], nen[:6] + (replace(nen[6], available_at=self.han),) + nen[7:],
+                     nen[:6] + (replace(nen[6], available_at=gia.at(8)),) + nen[7:]):
+            phien = self.ket_thuc(replace(self.nguon, bars=doan))
+            with self.assertRaises(ValueError):
+                phien.ghi_dau(1)
+
+    def test_khong_ghep_phien_hay_thay_cho(self):
+        with patch.object(causal_replay, "run_sma_replay", wraps=causal_replay.run_sma_replay) as tao:
+            phien = tao_phien(self.goc, self.nguon, **self.tham_so)
+            tao.assert_called_once()
+            self.assertEqual(len(tao.call_args.args[0].bars), 10)
+        self.assertEqual(len(phien.bid.bars), 6)
+        self.assertEqual(len(phien.su_kien.replay.steps), 1)
+        cho = self.tao_cho(phien)
+        nen = self.nguon.bars
+        khac = replace(self.nguon, bars=nen[:6] + (replace(nen[6], high=Decimal("2")),) + nen[7:])
+        cung_nhan = tao_phien(self.goc, khac, **self.tham_so)
+        with self.assertRaises(ValueError):
+            cung_nhan.gan_cho(cho)
+        dang = phien.gan_cho(cho)
+        for sai in (replace(cho), self.tao_cho(cung_nhan)):
+            with self.assertRaises(ValueError):
+                dang.ket_thuc(sai, self.chuoi, luc=self.han, ly_do="Sai")
+        with self.assertRaises(ValueError):
+            dang.ket_thuc(cho, self.nen.series(), luc=self.han, ly_do="Có khớp")
+
+    def test_khong_nhap_lich_su_hay_nang_rui_ro(self):
+        for muc in (RiskHealth.UNKNOWN, RiskHealth.BREACH):
+            goc = replace(self.goc, risk_health=muc)
+            with self.assertRaises(ValueError):
+                tao_phien(goc, self.nguon, **self.tham_so)
+            self.assertIs(goc.risk_health, muc)
+        for goc in (replace(self.goc, latest_considered_close_at=self.goc.as_of),
+                    replace(self.goc, run_scope="other", last_settled_horizon=self.goc.as_of)):
+            with self.assertRaises(ValueError):
+                tao_phien(goc, self.nguon, **self.tham_so)
+
+    def test_cong_can_danh_muc_tuoi_dung_phien(self):
+        tam = self.ket_thuc().ghi_dau(1).ghi_dau(2)
+        tuoi = self.tuoi(tam, gia.at(10))
+        khac = self.tuoi(self.ket_thuc(), gia.at(10))
+        for sai in (None, khac["danh_muc"], self.goc.portfolio, replace(tuoi["danh_muc"], scope=replace(self.goc.portfolio.scope))):
+            with self.assertRaises(ValueError):
+                tam.kiem_tra(3, **(tuoi | dict(danh_muc=sai)))
+        with self.assertRaises(TypeError):
+            tam.kiem_tra(3, **tuoi, risk_health=RiskHealth.KNOWN)
+
+    def test_khong_mo_cong_khi_mat_ca_hai_nen(self):
+        nen = self.nguon.bars
+        thieu = replace(self.nguon, bars=nen[:6] + nen[8:])
+        phien = self.ket_thuc(thieu)
+        with self.assertRaises(ValueError):
+            phien.kiem_tra(1, **self.tuoi(phien, gia.at(10)))
+
+    def test_audit_va_du_lieu_ngoai_khong_doi_con_tro_rieng(self):
+        phien = self.ket_thuc()
+        object.__setattr__(self.nguon.bars[6], "available_at", gia.at(10))
+        bay = phien.ghi_dau(1)
+        self.assertEqual(bay.lich_su[0].cong_bo, gia.at(7))
+        doi = replace(bay, lich_su=())
+        with self.assertRaises(ValueError):
+            doi.ghi_dau(1)
+        with patch("aiomql_engine.phien_replay.check_research_event",
+                   wraps=mau.pipeline.check_research_event) as cong:
+            kq = bay.ghi_dau(2).kiem_tra(3, **self.tuoi(phien, gia.at(10)))
+        self.assertIs(kq.reason, Ma.ELIGIBLE)
+        tam, _ = cong.call_args.args
+        self.assertEqual(tam.processed_fills, self.goc.processed_fills)
+        self.assertEqual(tam.portfolio.charged_fees, self.goc.portfolio.charged_fees)
+        self.assertEqual(tam.last_settled_horizon, self.goc.last_settled_horizon)
+        self.assertIs(tam.risk_health, self.goc.risk_health)
+        self.assertTrue(tam.simulation_only)
+        self.assertFalse(tam.broker_execution_authorized)
+        self.assertEqual(len(tam.lich_su_khong_khop), 1)
+        self.assertEqual(tam.lich_su_khong_khop[0].luc, self.han)
+        self.assertEqual(tam.lich_su_khong_khop[0].ly_do, "Đã đối chiếu")
+
+    def test_bang_chung_den_tre_va_cho_bi_sua(self):
+        phien = tao_phien(self.goc, self.nguon, **self.tham_so)
+        cho = self.tao_cho(phien)
+        dang = phien.gan_cho(cho)
+        tre = self.nen.series(("1.1000", "1.0990"), available={1: gia.at(10)})
+        with self.assertRaises(ValueError):
+            dang.ket_thuc(cho, tre, luc=gia.at(10), ly_do="Muộn")
+        object.__setattr__(cho.costs, "commission", Decimal("1.250"))
+        with self.assertRaises(ValueError):
+            dang.ket_thuc(cho, self.chuoi, luc=self.han, ly_do="Chi phí đổi biểu diễn")
+
+    def test_khong_ghep_danh_muc_giua_hai_nhanh(self):
+        phien = tao_phien(self.goc, self.nguon, **self.tham_so)
+        cho = self.tao_cho(phien)
+        dang = phien.gan_cho(cho)
+        mot = dang.ket_thuc(cho, self.chuoi, luc=self.han, ly_do="Một")
+        hai = dang.ket_thuc(cho, self.chuoi, luc=self.han, ly_do="Hai")
+        tam = mot.ghi_dau(1).ghi_dau(2)
+        with self.assertRaises(ValueError):
+            tam.kiem_tra(3, **self.tuoi(hai, gia.at(10)))
+        with self.assertRaises(ValueError):
+            tam.kiem_tra(3, **(self.tuoi(tam, gia.at(10)) | dict(quan_sat=gia.at(8))))

@@ -281,3 +281,28 @@ bỏ bước phút 7 và khai hai nến cùng đến phút 8 mà cấu trúc rep
 A62 không giữ nến nguồn. Hai nến thực thi trong dấu vết NO_FILL có thể thuộc
 phía giá khác. Cần căn cứ độc lập gắn từng đợt công bố với chuỗi nghiên cứu
 gốc và lần chạy trước khi có thể ghi dấu tuần tự mà không tính lại tín hiệu.
+
+## OWE-27 — Phiên thử nghiệm offline cho lần chạy mới
+
+`phien_replay.tao_phien(goc, nguon, parameters=..., as_of=...)` chỉ nhận
+trạng thái đầu phẳng, đã có `KNOWN`, chưa có giao dịch, pending, lịch sử
+hoặc mốc nến. Phiên chụp nến BID đã công bố đến cutoff UTC và chạy A62
+một lần từ `goc.as_of`. Bước đầu phải đóng và công bố đúng mốc này.
+
+1. Dùng `phien.bid` và `phien.su_kien` cho pipeline hiện có ở bước đầu.
+   Gọi `dang = phien.gan_cho(cho)` với pending được tạo từ chính bước đó.
+2. Gọi `sau = dang.ket_thuc(cho, chuoi_khop, luc=..., ly_do=...)` theo OWE-19.
+3. Với mốc 6 và kết thúc ở phút 9, gọi riêng `bay = sau.ghi_dau(1)`
+   rồi `tam = bay.ghi_dau(2)`. Chỉ số bắt đầu từ 0. Mỗi lần chỉ nhận một
+   nến liền kề công bố trước lúc kết thúc. Đọc dấu vết tại `tam.lich_su`.
+4. Dùng A66 với đúng `tam.pham_vi`, sổ trống và mốc mới để cung cấp danh mục
+   cho `tam.kiem_tra(3, danh_muc=..., quan_sat=..., cong_bo=..., considered_at=...)`.
+   Cần mốc quan sát từ khi kết thúc, công bố không sau lúc xét và danh mục
+   tại đúng lúc xét. Kết quả chỉ là đánh giá cổng, không tiêu thụ bước 3.
+   Bước 4 vẫn thiếu tiền nhiệm nếu chưa xử lý bước 3.
+
+Phiên không nhập lịch sử cũ, không hỗ trợ vượt khoảng trống hoặc gộp nến
+để tiến mốc. Các nhánh bất biến chỉ có hiệu lực trong bộ nhớ. Bên gọi
+giữ phiên mới nhất và chịu trách nhiệm về nguồn ban đầu, độ đầy đủ và
+các mốc quan sát thực tế. Không có lưu bền hay bảo đảm chống lặp giữa
+các nhánh. Không xuất trạng thái đã tiến mốc, không nối bộ chạy tự động.
