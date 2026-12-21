@@ -8,7 +8,9 @@ from datetime import datetime, timezone
 from . import causal_replay
 from .autonomous_decision_pipeline import gan_kich_ban_cho
 from .autonomous_plans import DecisionKey, _exact
-from .autonomous_research_gate import ResearchEvent, ResearchGateResult, check_research_event
+from .autonomous_research_gate import (
+    ResearchEvent, ResearchGateReason, ResearchGateResult, ResearchGateStatus, check_research_event,
+)
 from .autonomous_state import AutonomousState, PendingScenario
 from .dot_cong_bo import ghi_dot_cong_bo
 from .historical_bars import HistoricalSeries, HistoricalView, PriceBasis
@@ -135,6 +137,9 @@ def tao_phien(
             # Chỉ cổng nhìn thấy trạng thái tạm. Giữ toàn bộ lịch sử và mức rủi ro cũ.
             tam = replace(moi, portfolio=danh_muc, portfolio_observed_at=quan_sat,
                           portfolio_available_at=cong_bo, as_of=considered_at, latest_considered_close_at=moc)
+            # Hai đợt công bố khác nhau có thể cùng mốc đóng khi nến cũ đến trễ.
+            if i != len(lich_su) + 1:
+                return ResearchGateResult(ResearchGateStatus.DEFER, ResearchGateReason.MISSING_PREDECESSOR)
             buoc = su_kien(i, considered_at)
             return check_research_event(tam, buoc)
 

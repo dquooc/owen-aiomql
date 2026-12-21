@@ -306,3 +306,8 @@ Phiên không nhập lịch sử cũ, không hỗ trợ vượt khoảng trống
 giữ phiên mới nhất và chịu trách nhiệm về nguồn ban đầu, độ đầy đủ và
 các mốc quan sát thực tế. Không có lưu bền hay bảo đảm chống lặp giữa
 các nhánh. Không xuất trạng thái đã tiến mốc, không nối bộ chạy tự động.
+
+OWE-27b chỉ cho phép xét bước đầu tiên chưa ghi theo chỉ số replay.
+Nếu nến cũ công bố giữa phút 8 và 9, hai đợt có thể cùng mốc đóng phút 8.
+Bước phút 9 vẫn nhận `DEFER / MISSING_PREDECESSOR` khi bỏ qua đợt đó.
+Phiên chưa hỗ trợ ghi dấu đợt không tăng mốc đóng nên luồng này vẫn chờ.

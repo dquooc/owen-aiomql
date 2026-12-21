@@ -191,3 +191,22 @@ class KiemTraPhien(unittest.TestCase):
             tam.kiem_tra(3, **self.tuoi(hai, gia.at(10)))
         with self.assertRaises(ValueError):
             tam.kiem_tra(3, **(self.tuoi(tam, gia.at(10)) | dict(quan_sat=gia.at(8))))
+
+    def test_khong_bo_qua_dot_cong_bo_giu_nguyen_moc_dong(self):
+        nen = self.nguon.bars
+        # Nến cũ chỉ đến sau phút 8, tạo bước thứ ba mà mốc đóng vẫn là phút 8.
+        cu = replace(nen[0], open_at=gia.at(-1), close_at=gia.at(0),
+                     available_at=gia.at(8) + mau.TICK)
+        nguon = replace(self.nguon, bars=(cu,) + nen)
+        replay = causal_replay.run_sma_replay(
+            nguon, self.tham_so["parameters"], start_at=gia.at(6), end_at=gia.at(10))
+        self.assertEqual([b.latest_visible_bar_at for b in replay.steps],
+                         [gia.at(i) for i in (6, 7, 8, 8, 9, 10)])
+        self.assertEqual(replay.steps[3].evaluated_at, cu.available_at)
+        tam = self.ket_thuc(nguon).ghi_dau(1).ghi_dau(2)
+        with self.assertRaises(ValueError):
+            tam.ghi_dau(3)
+        kq = tam.kiem_tra(4, **self.tuoi(tam, gia.at(10)))
+        self.assertIs(kq.status, mau.pipeline.ResearchGateStatus.DEFER)
+        self.assertIs(kq.reason, Ma.MISSING_PREDECESSOR)
+        self.assertEqual([d.chi_so for d in tam.lich_su], [1, 2])
