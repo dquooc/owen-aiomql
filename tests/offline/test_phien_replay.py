@@ -254,3 +254,115 @@ class KiemTraPhien(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tam.ghi_dau(3)
                 self.assertEqual(len(tam.lich_su), 2)
+
+    def nguon_hold(self, gia_sau="1.1010"):
+        bid, ask = gia.market(gia.BUY + (gia_sau,) * 5, cutoff=gia.at(11))
+        return (replace(self.nguon, bars=bid.bars),
+                replace(self.nguon, bars=ask.bars, price_basis=ask.price_basis))
+
+    def phien_hold(self, bid, ask, goc=None):
+        from aiomql_engine.phien_replay import tao_phien_hold
+        return tao_phien_hold(self.goc if goc is None else goc, bid, nguon_ask=ask, **self.tham_so,
+                              **{k: self.args[k] for k in ("entry_policy", "stop_policy", "max_exit_signal_age")})
+
+    def den_tam(self, phien):
+        cho = self.tao_cho(phien)
+        sau = phien.gan_cho(cho).ket_thuc(cho, self.chuoi, luc=self.han, ly_do="Đối chiếu")
+        return sau.ghi_dau(1).ghi_dau(2)
+
+    def test_hold_mot_lan_ke_ca_nhanh_khac(self):
+        from aiomql_engine.autonomous_plans import PlanReason
+        from aiomql_engine.entry_eligibility import EntryEligibilityReason
+        phien = self.phien_hold(*self.nguon_hold())
+        tam, nhanh = self.den_tam(phien), self.den_tam(phien)
+        dau = self.tuoi(tam, gia.at(10))
+        alias = tam.ghi_hold
+        with ExitStack() as chan:
+            for ham in ("autonomous_decision_pipeline.run_decision_pipeline",
+                        "autonomous_decision_pipeline.build_autonomous_intent",
+                        "autonomous_intent_bridge.build_simulated_intent",
+                        "simulated_fills.simulate_fill", "simulated_portfolio.account_portfolio",
+                        "causal_replay.run_sma_replay"):
+                chan.enter_context(patch("aiomql_engine." + ham, side_effect=AssertionError))
+            with patch("aiomql_engine.phien_replay.adapt_research_event", wraps=mau.adapt_research_event) as goi:
+                bien_nhan = alias(3, **dau)
+        self.assertEqual((bien_nhan.chi_so, bien_nhan.moc_truoc, bien_nhan.moc_sau),
+                         (3, gia.at(8), self.han))
+        self.assertIs(bien_nhan.ly_do, PlanReason.NO_ACTION)
+        self.assertIs(bien_nhan.can_cu, EntryEligibilityReason.HOLD_SIGNAL)
+        self.assertEqual(bien_nhan.luc_xet, gia.at(10))
+        self.assertEqual(bien_nhan.lich_su, tam.lich_su)
+        self.assertEqual(goi.call_count, 1)
+        for ben in ("bid", "ask"):
+            self.assertEqual(goi.call_args.kwargs[ben].as_of, self.han)
+        goc = goi.call_args.args[0]
+        self.assertIsNone(goc.pending)
+        self.assertIs(goc.risk_health, self.goc.risk_health)
+        self.assertEqual(goc.processed_fills, self.goc.processed_fills)
+        self.assertEqual(goc.portfolio.charged_fees, self.goc.portfolio.charged_fees)
+        for goi_lai in (alias, tam.ghi_hold, nhanh.ghi_hold):
+            with self.assertRaises(ValueError):
+                goi_lai(3, **(dau if goi_lai is alias else self.tuoi(nhanh, self.han)))
+
+    def test_hold_tu_choi_sai_buoc_scope_va_thoi_diem(self):
+        tam = self.den_tam(self.phien_hold(*self.nguon_hold()))
+        dung = self.tuoi(tam, self.han)
+        for i, dau in ((4, self.tuoi(tam, gia.at(10))), (2, dung), (3, self.tuoi(self.ket_thuc(), self.han)),
+                       (3, dung | dict(cong_bo=gia.at(10))), (3, self.tuoi(tam, gia.at(11)))):
+            with self.assertRaises(ValueError):
+                tam.ghi_hold(i, **dau)
+        with self.assertRaises(TypeError):
+            tam.ghi_hold(3, **dung, signal="HOLD")
+        self.assertEqual(tam.ghi_hold(3, **dung).moc_sau, self.han)
+
+    def test_hold_thieu_ask_tre_gia_cheo_va_tin_hieu_khac(self):
+        bid, ask = self.nguon_hold()
+        nen = ask.bars[8]
+        for thay in ((), (replace(nen, available_at=gia.at(10)),),
+                     (replace(nen, low=Decimal("1"), close=Decimal("1")),)):
+            sai = replace(ask, bars=ask.bars[:8] + thay + ask.bars[9:])
+            tam = self.den_tam(self.phien_hold(bid, sai))
+            with self.assertRaises(ValueError):
+                tam.ghi_hold(3, **self.tuoi(tam, gia.at(10)))
+            self.assertEqual(tam.lich_su[-1].moc_sau, gia.at(8))
+        tam = self.den_tam(self.phien_hold(*self.nguon_hold("1.1000")))
+        with self.assertRaises(ValueError):
+            tam.ghi_hold(3, **self.tuoi(tam, self.han))
+
+    def test_hold_khong_nang_rui_ro_hay_doi_gia_luc_gan(self):
+        bid, ask = self.nguon_hold()
+        for muc in (RiskHealth.UNKNOWN, RiskHealth.BREACH):
+            goc = replace(self.goc, risk_health=muc)
+            with self.assertRaises(ValueError):
+                self.phien_hold(bid, ask, goc)
+            self.assertIs(goc.risk_health, muc)
+        khac = replace(ask.bars[5], high=Decimal("2"))
+        phien = self.phien_hold(bid, replace(ask, bars=ask.bars[:5] + (khac,) + ask.bars[6:]))
+        cho = self.tao_cho(phien)
+        with self.assertRaises(ValueError):
+            phien.gan_cho(cho)
+
+    def test_hold_qua_han_va_thieu_tien_nhiem_khong_mat_luot(self):
+        bid, ask = self.nguon_hold()
+        self.tham_so["as_of"] = gia.at(11)
+        phien = self.phien_hold(bid, ask)
+        cho = self.tao_cho(phien)
+        bay = phien.gan_cho(cho).ket_thuc(cho, self.chuoi, luc=self.han, ly_do="Đối chiếu").ghi_dau(1)
+        with self.assertRaises(ValueError):
+            bay.ghi_hold(3, **self.tuoi(bay, self.han))
+        tam = bay.ghi_dau(2)
+        with self.assertRaises(ValueError):
+            tam.ghi_hold(3, **self.tuoi(tam, gia.at(11)))
+        self.assertEqual(tam.ghi_hold(3, **self.tuoi(tam, self.han)).khoa.latest_close_at, self.han)
+
+    def test_hold_khong_dung_ke_hoach_cua_phien_khac(self):
+        tam = self.den_tam(self.phien_hold(*self.nguon_hold()))
+        khac = self.den_tam(self.phien_hold(*self.nguon_hold()))
+        diem_goi = "aiomql_engine.phien_replay.adapt_research_event"
+        with patch(diem_goi, wraps=mau.adapt_research_event) as goi:
+            khac.ghi_hold(3, **self.tuoi(khac, self.han))
+        ngoai = mau.adapt_research_event(*goi.call_args.args, **goi.call_args.kwargs)
+        for sai in (ngoai, replace(ngoai, plan=None), replace(ngoai, reason="HOLD_SIGNAL")):
+            with patch(diem_goi, return_value=sai), self.assertRaises(ValueError):
+                tam.ghi_hold(3, **self.tuoi(tam, self.han))
+        self.assertEqual(tam.ghi_hold(3, **self.tuoi(tam, self.han)).chi_so, 3)

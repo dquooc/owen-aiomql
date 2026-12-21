@@ -332,3 +332,19 @@ của phiên phẳng có sẵn `KNOWN`, mỗi lần dùng danh mục tươi cùn
 - Đã ghi bước 1 và 2. Thử bước 4 (phút 9) lúc phút 10 cho `DEFER / MISSING_PREDECESSOR`.
 - Ghi thêm bước 3 cho nến cũ, giữ mốc phút 8. Thử bước 4 lúc phút 9 cho
   `ALLOW / ELIGIBLE`. Cổng chỉ trả kết quả, không tiêu thụ bước 4, mở giao dịch hay cấp lại `KNOWN`.
+
+### Ghi thủ công một HOLD trong phiên mới (OWE-33)
+
+Dùng `tao_phien_hold` với nguồn BID, ASK và chính sách tường minh ngay khi tạo phiên.
+Giá ASK tại lúc gắn phải khớp tham chiếu của đề xuất mở. Sau NO_FILL thủ công và
+ghi đủ các bước cũ, gọi `ghi_hold` với chỉ số kế tiếp và cùng bộ dữ liệu như `kiem_tra`.
+Phiên lấy hai phía giá tại lúc đánh giá, kiểm tra độ tươi tới lúc xét và yêu cầu
+adapter xác nhận `HOLD_SIGNAL`, `HOLD`, `NO_ACTION` trên đúng quyết định của bước đó.
+A75.1 trả HOLD sớm nên phiên kiểm riêng sự liên tục của BID và giá tham chiếu.
+`NO_CANDIDATE` của pipeline không đủ chứng minh HOLD.
+
+Biên nhận giữ khóa, mốc cũ và mới, thời điểm xét, lý do và lịch sử ghi dấu.
+Các nhánh cùng phiên dùng chung một lượt ghi thành công trong bộ nhớ. Dữ liệu sai,
+bước bị chặn, non-HOLD hoặc gọi trùng gây lỗi và không tiến mốc. Chưa xử lý bước
+sau biên nhận. Cổng đọc vẫn xét ảnh chụp cũ. Không có bảo đảm giữa các phiên hay
+tiến trình, lưu bền, cấp lại KNOWN hoặc tự động giao dịch.

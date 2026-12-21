@@ -3,11 +3,15 @@
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from threading import Lock
 
 from . import causal_replay
+from .autonomous_candidate_adapter import adapt_research_event
+from .entry_eligibility import EntryEligibilityPolicy, EntryEligibilityReason
+from .entry_stop_pricing import FixedStopPolicy
 from .autonomous_decision_pipeline import gan_kich_ban_cho
-from .autonomous_plans import DecisionKey, _exact
+from .autonomous_plans import DecisionKey, PlanDisposition, PlanReason, _exact
 from .autonomous_research_gate import (
     ResearchEvent, ResearchGateReason, ResearchGateResult, ResearchGateStatus, check_research_event,
 )
@@ -16,7 +20,7 @@ from .dot_cong_bo import ghi_dot_cong_bo
 from .historical_bars import HistoricalSeries, HistoricalView, PriceBasis
 from .khop_kich_ban_cho import ket_thuc_khong_khop
 from .simulated_portfolio import PortfolioScope, PortfolioSnapshot
-from .strategy_signals import SmaCrossoverParameters
+from .strategy_signals import Signal, SignalReason, SmaCrossoverParameters
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,11 +34,24 @@ class DauBuoc:
 
 
 @dataclass(frozen=True, slots=True)
+class BienNhanHold:
+    chi_so: int
+    moc_truoc: datetime
+    moc_sau: datetime
+    khoa: DecisionKey
+    luc_xet: datetime
+    ly_do: PlanReason
+    can_cu: EntryEligibilityReason
+    lich_su: tuple[DauBuoc, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class SauKetThuc:
     pham_vi: PortfolioScope
     lich_su: tuple[DauBuoc, ...]
     ghi_dau: Callable[[int], "SauKetThuc"]
     kiem_tra: Callable[..., ResearchGateResult]
+    ghi_hold: Callable[..., BienNhanHold] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +79,43 @@ def tao_phien(
     goc: AutonomousState, nguon: HistoricalSeries, *, parameters: SmaCrossoverParameters, as_of: datetime,
 ) -> PhienReplay:
     """Chỉ nhận danh mục phẳng ban đầu. Các thao tác giữ dữ liệu riêng của phiên."""
+    return _tao_phien(goc, nguon, parameters, as_of, None)
+
+
+def tao_phien_hold(
+    goc: AutonomousState, nguon: HistoricalSeries, *, parameters: SmaCrossoverParameters,
+    as_of: datetime, nguon_ask: HistoricalSeries, entry_policy: EntryEligibilityPolicy,
+    stop_policy: FixedStopPolicy, max_exit_signal_age: timedelta,
+) -> PhienReplay:
+    """Giữ riêng ASK và chính sách cho một lần ghi HOLD sau khi kết thúc thủ công."""
+    _can(type(nguon_ask) is HistoricalSeries and nguon_ask.price_basis is PriceBasis.ASK
+         and type(nguon) is HistoricalSeries and nguon_ask.symbol == nguon.symbol
+         and nguon_ask.timeframe == nguon.timeframe and type(entry_policy) is EntryEligibilityPolicy
+         and type(stop_policy) is FixedStopPolicy and type(max_exit_signal_age) is timedelta
+         and max_exit_signal_age >= timedelta(0))
+    HistoricalSeries.__post_init__(nguon_ask)
+    EntryEligibilityPolicy.__post_init__(entry_policy)
+    FixedStopPolicy.__post_init__(stop_policy)
+    ask = replace(nguon_ask, bars=nguon_ask.view(as_of=as_of).bars)
+    cau_hinh = deepcopy((ask, entry_policy, stop_policy, max_exit_signal_age))
+    return _tao_phien(goc, nguon, parameters, as_of, cau_hinh)
+
+
+def _kiem_tra_gia(bid, ask, chinh_sach, luc_xet, toi_thieu):
+    # A75.1 trả HOLD trước khi xét độ tươi, tính liên tục và giá tham chiếu.
+    so_nen = chinh_sach.continuity_bars or toi_thieu
+    _can(bool(ask.bars) and len(bid.bars) >= so_nen)
+    gan_day = bid.bars[-so_nen:]
+    ban, mua = gan_day[-1], ask.bars[-1]
+    _can(all(a.close_at == b.open_at for a, b in zip(gan_day, gan_day[1:]))
+         and ban.close_at == mua.close_at and 0 < ban.close <= mua.close
+         and luc_xet - ban.close_at <= min(chinh_sach.max_signal_age, chinh_sach.max_reference_age)
+         and all(n.available_at - n.close_at <= chinh_sach.max_bar_delay for n in (*gan_day, mua)))
+
+
+def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
+    khoa_ghi = Lock()
+    da_ghi = None
     _can(type(goc) is AutonomousState and goc.pending is None and not goc.lich_su_khong_khop
          and not goc.processed_fills and goc.last_settled_horizon is None
          and goc.latest_considered_close_at is None and goc.simulation_only is True
@@ -99,6 +153,9 @@ def tao_phien(
 
     def gan_cho(cho):
         _can(type(cho) is PendingScenario and _exact((goc, event, bid)) == ban_goc)
+        if cau_hinh:
+            gia_dau = cau_hinh[0].view(as_of=bat_dau).bars
+            _can(bool(gia_dau) and _exact(gia_dau[-1]) == _exact(cho.candidate.reference.reference_bar))
         dang = gan_kich_ban_cho(goc, cho, event=event)
         _can(dang.pending is cho and dang.latest_considered_close_at == bat_dau)
         da_gan = _exact(dang)
@@ -128,7 +185,7 @@ def tao_phien(
             dau_buoc = DauBuoc(i, moc, dot.moc_moi_nhat, dot.luc, han, moc_dong_nen=dong)
             return sau_ket_thuc(moi, pham_vi, lich_su + (dau_buoc,))
 
-        def kiem_tra(i, *, danh_muc, quan_sat, cong_bo, considered_at):
+        def chuan_bi(i, *, danh_muc, quan_sat, cong_bo, considered_at):
             _can(type(i) is int and 0 < i < len(cac_dot) and _utc(considered_at)
                  and _utc(quan_sat) and _utc(cong_bo)
                  and han <= quan_sat <= cong_bo <= considered_at <= as_of
@@ -144,10 +201,47 @@ def tao_phien(
                           portfolio_available_at=cong_bo, as_of=considered_at, latest_considered_close_at=moc)
             # Hai đợt công bố khác nhau có thể cùng mốc đóng khi nến cũ đến trễ.
             if i != len(lich_su) + 1:
+                return tam, None
+            return tam, su_kien(i, considered_at)
+
+        def kiem_tra(i, *, danh_muc, quan_sat, cong_bo, considered_at):
+            tam, buoc = chuan_bi(i, danh_muc=danh_muc, quan_sat=quan_sat,
+                                 cong_bo=cong_bo, considered_at=considered_at)
+            if buoc is None:
                 return ResearchGateResult(ResearchGateStatus.DEFER, ResearchGateReason.MISSING_PREDECESSOR)
-            buoc = su_kien(i, considered_at)
             return check_research_event(tam, buoc)
 
+        def ghi_hold(i, **du_lieu):
+            # Chốt nằm ở phiên gốc để mọi nhánh ghi dấu dùng chung một lần ghi.
+            nonlocal da_ghi
+            with khoa_ghi:
+                _can(da_ghi is None)
+                tam, buoc = chuan_bi(i, **du_lieu)
+                _can(buoc is not None and tam.verified_flat
+                     and check_research_event(tam, buoc).status is ResearchGateStatus.ALLOW
+                     and tam.portfolio.equity > 0)
+                tin = buoc.replay.steps[i].decision
+                _can(tin.signal is Signal.HOLD and tin.reason is SignalReason.NO_CROSSOVER)
+                ask, chinh_sach, dung_lo, tuoi_tho = cau_hinh
+                luc = cac_dot[i].luc
+                gia_ban = nguon.view(as_of=luc)
+                gia_mua = ask.view(as_of=luc)
+                _kiem_tra_gia(gia_ban, gia_mua, chinh_sach, buoc.considered_at, tin.parameters.long_window + 1)
+                kq = adapt_research_event(
+                    tam, buoc, bid=gia_ban, ask=gia_mua, entry_policy=chinh_sach,
+                    stop_policy=dung_lo, max_exit_signal_age=tuoi_tho, provenance=gia_ban.bars[-1].provenance,
+                )
+                ke_hoach = kq.plan
+                _can(kq.gate.status is ResearchGateStatus.ALLOW and kq.reason is EntryEligibilityReason.HOLD_SIGNAL
+                     and ke_hoach is not None and ke_hoach.research is tin and ke_hoach.key is buoc.key
+                     and ke_hoach.disposition is PlanDisposition.HOLD and ke_hoach.reason is PlanReason.NO_ACTION
+                     and ke_hoach.candidate is None)
+                da_ghi = BienNhanHold(i, moc, tin.decision_at, buoc.key, buoc.considered_at,
+                                      ke_hoach.reason, kq.reason, lich_su)
+                return da_ghi
+
+        if cau_hinh:
+            return SauKetThuc(pham_vi, deepcopy(lich_su), ghi_dau, kiem_tra, ghi_hold)
         return SauKetThuc(pham_vi, lich_su, ghi_dau, kiem_tra)
 
     return PhienReplay(bid, event, gan_cho)
