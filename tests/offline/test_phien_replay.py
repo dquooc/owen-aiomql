@@ -444,3 +444,63 @@ class KiemTraPhien(unittest.TestCase):
                 tam.ghi_hold(4, **muoi)
         self.assertEqual(tam.lich_su_hold(), (dau,))
         self.assertIs(tam.kiem_tra(4, **muoi).reason, Ma.ELIGIBLE)
+
+    def test_bao_cao_hai_loai_khong_tieu_thu_buoc(self):
+        from dataclasses import fields
+        from aiomql_engine.autonomous_plans import PlanReason
+        for gia_sau, loai, ly_do in (("1.1010", "HOLD", PlanReason.NO_ACTION),
+                                    ("1.1000", "NON_HOLD", PlanReason.UNASSESSED_CANDIDATE)):
+            tam = self.den_tam(self.phien_hold(*self.nguon_hold(gia_sau)))
+            dau = self.tuoi(tam, gia.at(10))
+            with ExitStack() as chan:
+                for ham in ("autonomous_decision_pipeline.run_decision_pipeline",
+                            "autonomous_decision_pipeline.tao_kich_ban_cho",
+                            "autonomous_risk_bridge.evaluate_risk",
+                            "phien_replay.gan_kich_ban_cho",
+                            "autonomous_decision_pipeline.build_autonomous_intent",
+                            "autonomous_intent_bridge.build_simulated_intent",
+                            "simulated_intents.evaluate_risk", "risk_evaluation.evaluate_risk",
+                            "simulated_fills.simulate_fill", "simulated_portfolio.account_portfolio"):
+                    chan.enter_context(patch("aiomql_engine." + ham, side_effect=AssertionError))
+                with patch("aiomql_engine.phien_replay.adapt_research_event", wraps=mau.adapt_research_event) as goi:
+                    kq = tam.bao_cao(3, **dau)
+                self.assertEqual(tam.bao_cao(3, **dau), kq)
+            self.assertEqual([f.name for f in fields(kq)], ["trang_thai", "ly_do"])
+            self.assertEqual(kq.trang_thai.value, loai)
+            self.assertIs(kq.ly_do, ly_do)
+            self.assertEqual(goi.call_count, 1)
+            self.assertEqual(goi.call_args.kwargs["ask"].as_of, self.han)
+            self.assertEqual(goi.call_args.kwargs["bid"].as_of, self.han)
+            self.assertIs(goi.call_args.args[0].portfolio, dau["danh_muc"])
+            self.assertEqual(tam.lich_su_hold(), ())
+            self.assertIs(tam.kiem_tra(3, **dau).reason, Ma.ELIGIBLE)
+            if loai == "HOLD":
+                ghi = tam.ghi_hold(3, **dau)
+                self.assertIs(tam.bao_cao(3, **dau).ly_do, Ma.DUPLICATE_OR_OLDER_CLOSE)
+                self.assertEqual(tam.lich_su_hold(), (ghi,))
+
+    def test_bao_cao_thieu_buoc_cong_chan_va_sai_thoi_diem(self):
+        from aiomql_engine.autonomous_candidate_adapter import CandidateAdapterReason
+        tam = self.den_tam(self.phien_hold(*self.nguon_hold()))
+        dau = self.tuoi(tam, gia.at(10))
+        self.assertIs(tam.bao_cao(4, **dau).ly_do, Ma.MISSING_PREDECESSOR)
+        for sai in (dau | dict(cong_bo=gia.at(11)), self.tuoi(self.ket_thuc(), self.han), {}):
+            self.assertIs(tam.bao_cao(3, **sai).ly_do, CandidateAdapterReason.INVALID_EVIDENCE)
+        for ma in (Ma.RISK_UNKNOWN, Ma.RISK_BREACH):
+            chan = replace(tam.kiem_tra(3, **dau), status=mau.pipeline.ResearchGateStatus.DEFER, reason=ma)
+            with patch("aiomql_engine.autonomous_candidate_adapter.check_research_event", return_value=chan):
+                self.assertIs(tam.bao_cao(3, **dau).ly_do, ma)
+        self.assertEqual(tam.lich_su_hold(), ())
+        self.assertEqual(tam.ghi_hold(3, **dau).moc_truoc, gia.at(8))
+
+    def test_bao_cao_tu_choi_gia_cheo_hoac_cong_bo_sau_luc_danh_gia(self):
+        for gia_sau in ("1.1010", "1.1000"):
+            bid, ask = self.nguon_hold(gia_sau)
+            nen = ask.bars[8]
+            for thay in ((), (replace(nen, available_at=gia.at(10)),),
+                         (replace(nen, low=Decimal("1"), close=Decimal("1")),)):
+                sai = replace(ask, bars=ask.bars[:8] + thay + ask.bars[9:])
+                tam = self.den_tam(self.phien_hold(bid, sai))
+                kq = tam.bao_cao(3, **self.tuoi(tam, gia.at(10)))
+                self.assertEqual(kq.trang_thai.value, "TU_CHOI")
+                self.assertEqual(tam.lich_su_hold(), ())

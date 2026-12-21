@@ -353,3 +353,15 @@ Các nhánh cùng phiên dùng chung khóa trong bộ nhớ. Ghi trùng, sai d�
 hoặc non-HOLD đều bị từ chối và giữ mốc. Không xuất trạng thái controller, không
 tự chạy bước mới, cấp lại KNOWN hay tạo giao dịch. Không lưu bền hoặc chống trùng
 giữa các phiên hay tiến trình.
+
+### Đọc lý do của bước mới
+
+Sau khi kết thúc thủ công trong `tao_phien_hold`, gọi `bao_cao` với cùng chỉ số và
+dữ liệu như `kiem_tra`. Kết quả chỉ gồm `trang_thai` và `ly_do`.
+
+- `BI_CHAN` giữ mã của cổng hoặc lý do thiếu tiền nhiệm, trùng bước.
+- `TU_CHOI` kèm lý do eligibility hoặc `INVALID_EVIDENCE` khi không xác minh được đầu vào.
+- `HOLD / NO_ACTION` đã qua kiểm tra giá và thời điểm của phiên.
+- `NON_HOLD / UNASSESSED_CANDIDATE` chỉ cho biết adapter dựng được đề xuất chưa đánh giá rủi ro.
+
+Đọc không đổi mốc, không ghi lịch sử và không cấp quyền. `ghi_hold` luôn tự xác minh lại.
