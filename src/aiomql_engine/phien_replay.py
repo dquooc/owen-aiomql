@@ -16,7 +16,7 @@ from .autonomous_decision_pipeline import (
 )
 from .autonomous_risk_bridge import RiskBridgeReason
 from .risk_evaluation import RiskPolicy
-from .simulated_fills import FillCostPolicy, FillWindow
+from .simulated_fills import ExecutionPriceModel, FillCostPolicy, FillReason, FillStatus, FillWindow
 from .autonomous_plans import DecisionKey, PlanDisposition, PlanReason, TradeAction, _exact
 from .autonomous_research_gate import (
     ResearchEvent, ResearchGateReason, ResearchGateResult, ResearchGateStatus, check_research_event,
@@ -24,7 +24,7 @@ from .autonomous_research_gate import (
 from .autonomous_state import AutonomousState, PendingScenario
 from .dot_cong_bo import ghi_dot_cong_bo
 from .historical_bars import HistoricalSeries, HistoricalView, PriceBasis
-from .khop_kich_ban_cho import ket_thuc_khong_khop
+from .khop_kich_ban_cho import ket_thuc_khong_khop, mo_phong_khop
 from .simulated_portfolio import PortfolioScope, PortfolioSnapshot
 from .strategy_signals import Signal, SignalReason, SmaCrossoverParameters
 
@@ -85,6 +85,18 @@ class BaoCaoBuoc:
     ly_do: ResearchGateReason | CandidateAdapterReason | EntryEligibilityReason | PlanReason
 
 
+class TrangThaiChoKhop(StrEnum):
+    CHUA_DEN_HAN = "CHUA_DEN_HAN"
+    THIEU_NGUON = "THIEU_NGUON"
+
+
+@dataclass(frozen=True, slots=True)
+class XemTruocKhop:
+    trang_thai: TrangThaiChoKhop | FillStatus
+    ly_do: FillReason | None
+    han: datetime
+
+
 @dataclass(frozen=True, slots=True)
 class SauKetThuc:
     pham_vi: PortfolioScope
@@ -95,6 +107,8 @@ class SauKetThuc:
     lich_su_hold: Callable[[], tuple[BienNhanHold, ...]] | None = None
     bao_cao: Callable[..., BaoCaoBuoc] | None = None
     mo_cho: Callable[..., KetQuaMo] | None = None
+    gan_nguon_khop: Callable[[HistoricalSeries], None] | None = None
+    xem_khop: Callable[..., XemTruocKhop] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,6 +251,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
         moc = lich_su[-1].moc_sau if lich_su else moi.latest_considered_close_at
 
         nhanh = object()
+        nguon_khop = None
 
         def ghi_dau(i):
             with khoa_ghi:
@@ -364,7 +379,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                 return ban_sao
 
         def xet_mo(i, *, exposure, budget, instrument, risk_policy, max_account_age, window, costs, **du_lieu):
-            nonlocal dang_mo
+            nonlocal dang_mo, nhanh_chinh
             tam, buoc = chuan_bi(i, **du_lieu)
             if buoc is None:
                 return KetQuaMo(ResearchGateReason.MISSING_PREDECESSOR)
@@ -404,6 +419,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
             if _exact(ban_sao.pending.capture.policy) != chinh_sach_goc:
                 return KetQuaMo(LyDoMo.SAI_CHINH_SACH)
             dang_mo = (i, ban_sao)
+            nhanh_chinh = nhanh
             return bien_nhan
 
         def mo_cho(i, **du_lieu):
@@ -417,9 +433,42 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                 except (ValueError, TypeError, AttributeError, ArithmeticError):
                     return KetQuaMo(CandidateAdapterReason.INVALID_EVIDENCE)
 
+        def cho_hien_tai():
+            _can(dang_mo is not None and nhanh_chinh is nhanh)
+            return dang_mo[1].pending
+
+        def gan_nguon_khop(chuoi):
+            """Gắn một lần nguồn thực thi tổng hợp cho OPEN của nhánh đã ghi."""
+            nonlocal nguon_khop
+            with khoa_ghi:
+                cho = cho_hien_tai()
+                _can(nguon_khop is None and type(chuoi) is HistoricalSeries)
+                HistoricalSeries.__post_init__(chuoi)
+                ban_sao = deepcopy(chuoi)
+                HistoricalSeries.__post_init__(ban_sao)
+                ben = cho.candidate.reference.price_basis
+                if cho.costs.price_model is ExecutionPriceModel.OPPOSITE_SIDE_SPREAD:
+                    ben = PriceBasis.ASK if ben is PriceBasis.BID else PriceBasis.BID
+                _can(ban_sao.symbol == cho.intent.symbol and ban_sao.price_basis is ben)
+                # Giữ thứ tự gốc để A65 xét nến đầu trước khi kiểm tra lúc công bố.
+                nguon_khop = ban_sao
+
+        def xem_khop(*, luc):
+            """Chỉ đọc kết quả theo hạn gốc, không ghi sổ hoặc giải phóng pending."""
+            with khoa_ghi:
+                cho = cho_hien_tai()
+                _can(_utc(luc) and luc >= cho.proposed_at)
+                han_khop = cho.settlement_horizon
+                if luc < han_khop:
+                    return XemTruocKhop(TrangThaiChoKhop.CHUA_DEN_HAN, None, han_khop)
+                if nguon_khop is None:
+                    return XemTruocKhop(TrangThaiChoKhop.THIEU_NGUON, None, han_khop)
+                kq = mo_phong_khop(cho, nguon_khop, luc=luc)
+                return XemTruocKhop(kq.status, kq.reason, han_khop)
+
         if cau_hinh:
             return SauKetThuc(pham_vi, deepcopy(lich_su), ghi_dau, kiem_tra, ghi_hold,
-                               lich_su_hold, bao_cao, mo_cho)
+                               lich_su_hold, bao_cao, mo_cho, gan_nguon_khop, xem_khop)
         return SauKetThuc(pham_vi, lich_su, ghi_dau, kiem_tra)
 
     return PhienReplay(bid, event, gan_cho)

@@ -733,3 +733,122 @@ class KiemTraPhien(unittest.TestCase):
         dau["budget"] = replace(dau["budget"], available_risk_budget=Decimal("150"))
         dau["risk_policy"] = replace(dau["risk_policy"])
         self.assertTrue(tam.mo_cho(3, **dau).da_gan)
+
+    def mo_de_xem(self, *, doi_ben=False):
+        phien = self.phien_hold(*self.nguon_hold("1.1000"))
+        tam, khac = self.den_tam(phien), self.den_tam(phien)
+        dau = self.du_lieu_mo(tam, self.han)
+        self.nen.now = self.han
+        self.nen.frame = mau.FRAME / 4
+        phi = self.nen.costs
+        if doi_ben:
+            phi = replace(phi, price_model=self.nen.api.ExecutionPriceModel.OPPOSITE_SIDE_SPREAD,
+                          spread=Decimal("0.0002"))
+        self.assertTrue(tam.mo_cho(3, **(dau | dict(costs=phi))).da_gan)
+        return tam, khac
+
+    def test_xem_dung_han_va_lap_lai_khong_ghi_so(self):
+        from dataclasses import fields
+        tam, _ = self.mo_de_xem()
+        han = gia.at(10)
+        chuoi = self.nen.series(("1.1000", "1.0990"), basis=khop.PriceBasis.BID,
+                                available={1: han})
+        tam.gan_nguon_khop(chuoi)
+        object.__setattr__(chuoi.bars[1], "available_at", han + mau.TICK)
+        with ExitStack() as chan:
+            for ham in ("simulated_portfolio.account_portfolio", "post_fill_risk.assess_post_fill_risk",
+                        "quyet_toan_mo_phong.assess_post_fill_risk", "khop_kich_ban_cho.chieu_danh_muc",
+                        "phien_replay.run_decision_pipeline", "phien_replay.gan_kich_ban_cho"):
+                chan.enter_context(patch("aiomql_engine." + ham, side_effect=AssertionError))
+            goi = chan.enter_context(patch("aiomql_engine.simulated_fills.simulate_fill",
+                                          wraps=self.nen.api.simulate_fill))
+            som = tam.xem_khop(luc=han - mau.TICK)
+            self.assertEqual(som.trang_thai, "CHUA_DEN_HAN")
+            goi.assert_not_called()
+            kq = tam.xem_khop(luc=han)
+            self.assertIs(kq.trang_thai, self.nen.api.FillStatus.FILLED)
+            self.assertIs(kq.ly_do, self.nen.api.FillReason.NEXT_ELIGIBLE_OPEN)
+            self.assertEqual(kq.han, han)
+            self.assertEqual([f.name for f in fields(kq)], ["trang_thai", "ly_do", "han"])
+            with self.assertRaises(FrozenInstanceError):
+                kq.han = self.han
+            self.assertEqual(tam.xem_khop(luc=han + mau.TICK), kq)
+            self.assertEqual(goi.call_count, 2)
+            truoc, sau = goi.call_args_list
+            self.assertIs(truoc.args[0], sau.args[0])
+            for ten in ("window", "costs"):
+                self.assertIs(truoc.kwargs[ten], sau.kwargs[ten])
+        self.assertEqual(tam.lich_su_hold(), ())
+        self.assertIs(tam.kiem_tra(4, **self.tuoi(tam, han)).reason, Ma.PENDING_SCENARIO)
+
+    def test_xem_khong_thay_nen_dau_tien_cong_bo_muon(self):
+        tam, _ = self.mo_de_xem()
+        han = gia.at(10)
+        # Nến thứ hai mở sau khi nến đầu đã đóng nhưng công bố sớm hơn.
+        chuoi = self.nen.series(("1.0990", "1.0980"), offsets=(1, 2), basis=khop.PriceBasis.BID,
+                                available={0: han + mau.TICK})
+        self.assertLess(chuoi.bars[1].available_at, han)
+        tam.gan_nguon_khop(chuoi)
+        kq = tam.xem_khop(luc=han)
+        self.assertIs(kq.trang_thai, self.nen.api.FillStatus.NO_FILL)
+        self.assertIs(kq.ly_do, self.nen.api.FillReason.EVIDENCE_UNAVAILABLE)
+        self.assertEqual(tam.xem_khop(luc=gia.at(11)), kq)
+
+    def test_gan_nguon_mot_lan_dung_nhanh_va_mo_hinh_doi_ben(self):
+        tam, khac = self.mo_de_xem(doi_ben=True)
+        han = gia.at(10)
+        self.assertEqual(tam.xem_khop(luc=han).trang_thai, "THIEU_NGUON")
+        chuoi = self.nen.series(("1.0990",), offsets=(1,))
+        hong = replace(chuoi)
+        object.__setattr__(hong, "bars", chuoi.bars * 2)
+        for sai in (None, hong, self.nen.series(symbol="GBPUSD"), self.nen.series(basis=khop.PriceBasis.BID)):
+            with self.assertRaises(ValueError):
+                tam.gan_nguon_khop(sai)
+        with self.assertRaises(ValueError):
+            khac.gan_nguon_khop(chuoi)
+        alias = tam.gan_nguon_khop
+        alias(chuoi)
+        for gan in (alias, tam.gan_nguon_khop, khac.gan_nguon_khop):
+            with self.assertRaises(ValueError):
+                gan(self.nen.series(("1.2000",), offsets=(1,)))
+        self.assertIs(tam.xem_khop(luc=han).trang_thai, self.nen.api.FillStatus.FILLED)
+
+    def test_xem_thieu_pending_sai_thoi_gian_va_thieu_nen(self):
+        tam = self.den_tam(self.phien_hold(*self.nguon_hold("1.1000")))
+        trong = self.nen.series((), basis=khop.PriceBasis.BID)
+        with self.assertRaises(ValueError):
+            tam.gan_nguon_khop(trong)
+        with self.assertRaises(ValueError):
+            tam.xem_khop(luc=gia.at(10))
+        self.assertTrue(tam.mo_cho(3, **self.du_lieu_mo(tam, self.han)).da_gan)
+        tam.gan_nguon_khop(trong)
+        for sai in (None, self.han.replace(tzinfo=None), self.han - mau.TICK):
+            with self.assertRaises(ValueError):
+                tam.xem_khop(luc=sai)
+        self.assertIs(tam.xem_khop(luc=gia.at(10)).ly_do, self.nen.api.FillReason.NO_ELIGIBLE_BAR)
+
+    def test_tranh_gan_nguon_giu_dung_mot_ban_va_khong_thay_ket_qua(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        tam, khac = self.mo_de_xem()
+        chuoi = self.nen.series(("1.2000",), offsets=(1,), basis=khop.PriceBasis.BID)
+        hen = Barrier(2, timeout=5)
+
+        def gan(ham):
+            hen.wait()
+            try:
+                ham(chuoi)
+                return True
+            except ValueError:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as nhom:
+            self.assertEqual(sum(nhom.map(gan, (tam.gan_nguon_khop, tam.gan_nguon_khop))), 1)
+        with self.assertRaises(ValueError):
+            khac.xem_khop(luc=gia.at(10))
+        kq = tam.xem_khop(luc=gia.at(10))
+        self.assertIs(kq.trang_thai, self.nen.api.FillStatus.NO_FILL)
+        self.assertIs(kq.ly_do, self.nen.api.FillReason.PRICE_IMPROVEMENT_UNSUPPORTED)
+        self.assertIs(tam.mo_cho(3).ly_do, Ma.PENDING_SCENARIO)
+        self.assertEqual(tam.xem_khop(luc=gia.at(11)), kq)

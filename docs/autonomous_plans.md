@@ -391,3 +391,21 @@ Trong phiên hỗ trợ OPEN, lần gắn pending đầu tiên thành công xác
 Bản sao đúng kiểu và cùng cấu hình được chấp nhận. Đổi giới hạn hoặc biểu diễn
 Decimal trả `SAI_CHINH_SACH` và giữ mốc. Ngân sách, exposure và thông số công cụ
 vẫn phải được cung cấp và kiểm tra theo thời điểm của từng quyết định.
+
+### Xem trước khớp OPEN trong phiên
+
+Trên đúng nhánh vừa gắn OPEN, gọi `gan_nguon_khop(chuoi)` một lần với
+`HistoricalSeries` thực thi tổng hợp độc lập. Phiên kiểm tra và sao chép toàn bộ
+chuỗi theo thứ tự, đúng mã và phía giá của mô hình phí. Khung thực thi có thể
+khác khung nghiên cứu. Chuỗi là dữ liệu lưu trữ do bên gọi cung cấp, không xác
+thực được nguồn gốc hay sự đầy đủ. Không thể thay nguồn đã gắn, kể cả chuỗi rỗng.
+
+Gọi `xem_khop(luc=...)` với UTC từ lúc đề xuất. Kết quả bất biến chỉ có
+`trang_thai`, `ly_do` và `han`. Trước hạn trả `CHUA_DEN_HAN` mà không gọi A65.
+Từ đúng hạn, nếu chưa gắn nguồn thì trả `THIEU_NGUON`. Hai trạng thái này không
+có lý do A65. Khi đã có nguồn, xem lại vẫn dùng cửa sổ và chi phí gốc.
+A65 chọn lần mở nến đầu tiên sau đề xuất trước khi xét thời điểm công bố.
+`NO_FILL / EVIDENCE_UNAVAILABLE` giữ nguyên dù nến sau đã công bố trước hạn.
+
+Xem trước không đổi mốc, ghi phí, cập nhật danh mục hay giải phóng pending.
+Kết quả không cấp quyền quyết toán. Nếu sau này được duyệt, phải tính lại độc lập.
