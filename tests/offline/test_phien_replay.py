@@ -1182,3 +1182,42 @@ class KiemTraPhien(unittest.TestCase):
             dang.ket_thuc(cho, self.chuoi, luc=self.han, ly_do="Lặp")
         with self.assertRaises(ValueError):
             cu.ghi_dau(1)
+
+    def test_loi_doc_ly_do_q05_van_giu_pending(self):
+        tam, _ = self.mo_de_xem()
+        tam.gan_nguon_khop(self.nguon_chot("1.2000"))
+        luc = gia.at(10)
+
+        class DauLoi:
+            @property
+            def ly_do_a65(self):
+                raise ValueError("Không đọc được lý do A65")
+
+        class KetQuaLoi:
+            processed_fills = ()
+            pending = None
+            lich_su_khong_khop = (DauLoi(),)
+
+        with patch("aiomql_engine.phien_replay.ket_thuc_khong_khop", return_value=KetQuaLoi()):
+            with self.assertRaisesRegex(ValueError, "Không đọc được"):
+                tam.ket_thuc_mo(luc=luc, ly_do="Đối chiếu")
+        self.assertIs(tam.bao_cao(4).ly_do, Ma.PENDING_SCENARIO)
+        self.assertIs(tam.ket_thuc_mo(luc=luc, ly_do="Đã xác minh"),
+                      self.nen.api.FillReason.PRICE_IMPROVEMENT_UNSUPPORTED)
+        self.assertEqual(tam.bao_cao(4).ly_do.value, "DA_KET_THUC_KHONG_KHOP")
+
+    def test_filled_sau_no_fill_cu_lay_dung_ly_do_khoa(self):
+        from aiomql_engine.quyet_toan_mo_phong import quyet_toan, LyDo
+        for gia_mo, ma in (("1.1002", Ma.RISK_UNKNOWN), ("1.0990", Ma.RISK_BREACH)):
+            tam, cu = self.mo_de_xem()
+            tam.gan_nguon_khop(self.nguon_chot(gia_mo))
+            with patch("aiomql_engine.phien_replay.quyet_toan", wraps=quyet_toan) as goi:
+                kq = tam.chot_khop(**self.dau_vao_chot(tam))
+            self.assertIs(kq.ly_do, LyDo.DA_GHI_NHAN)
+            self.assertEqual(len(goi.call_args.args[0].lich_su_khong_khop), 1)
+            for nhanh in (tam, cu):
+                self.assertIs(nhanh.bao_cao(4).ly_do, ma)
+                self.assertIs(nhanh.mo_cho(4).ly_do, ma)
+                self.assertIs(nhanh.kiem_tra(4, **self.tuoi(nhanh, gia.at(10))).reason, ma)
+                with self.assertRaises(ValueError):
+                    nhanh.ket_thuc_mo(luc=gia.at(10), ly_do="Đã khớp")

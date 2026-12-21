@@ -32,7 +32,9 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 - REVIEW · Ưu tiên 1 · Q05 sau OWE-42 · `work-owe43` từ `40b43ca1fb0658e0ca6cfcd56009a17a2c15b57c`.
 - Kết thúc đúng OPEN không khớp một lần từ nguồn riêng. Giữ sổ, mốc và lịch sử, khóa phiên.
 - `src/aiomql_engine/phien_replay.py`, `tests/offline/test_phien_replay.py`, `docs/autonomous_plans.md`,
-  `_ai/{TASKS,HANDOFF}.md`. Đạt 77/77 ca chọn lọc (5 mới). Chờ Dots duyệt diff và log.
+  `_ai/{TASKS,HANDOFF}.md`. OWE-43 đạt 77/77 (5 mới).
+- OWE-43b · REVIEW từ `23c17a3`. Ghi dấu Q05 cùng trạng thái sau khi đọc lý do.
+  Đạt 79/79 (2 mới), giữ pending khi đọc lỗi và phân biệt FILLED sau NO_FILL cũ. Chờ Dots duyệt.
 
 ## OWE-41
 

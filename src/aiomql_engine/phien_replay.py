@@ -125,11 +125,18 @@ def _du_bao_phu(cho, chuoi):
     return False
 
 
-def _ly_do_khoa(trang_thai):
+@dataclass(frozen=True, slots=True)
+class _BuocMo:
+    chi_so: int
+    trang_thai: AutonomousState
+    da_ket_thuc_khong_khop: bool = False
+
+
+def _ly_do_khoa(buoc: _BuocMo):
+    trang_thai = buoc.trang_thai
     if trang_thai.pending is not None:
         return ResearchGateReason.PENDING_SCENARIO
-    # Phiên chỉ mở từ danh mục phẳng chưa có fill. Q05 giữ nguyên sức khỏe cũ.
-    if not trang_thai.processed_fills:
+    if buoc.da_ket_thuc_khong_khop:
         return LyDoMo.DA_KET_THUC_KHONG_KHOP
     if trang_thai.risk_health is RiskHealth.BREACH:
         return ResearchGateReason.RISK_BREACH
@@ -216,7 +223,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
     cac_hold: list[BienNhanHold] = []
     nhanh_chinh = None
     chinh_sach_goc = None
-    dang_mo: tuple[int, AutonomousState] | None = None
+    dang_mo: _BuocMo | None = None
 
     def lich_su_hold():
         with khoa_ghi:
@@ -340,7 +347,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
         def kiem_tra(i, *, danh_muc, quan_sat, cong_bo, considered_at):
             with khoa_ghi:
                 if dang_mo is not None:
-                    ly_do = _ly_do_khoa(dang_mo[1])
+                    ly_do = _ly_do_khoa(dang_mo)
                     # Cổng lõi không có mã cho phiên đã kết thúc thủ công.
                     _can(ly_do is not LyDoMo.DA_KET_THUC_KHONG_KHOP)
                     return ResearchGateResult(ResearchGateStatus.DEFER, ly_do)
@@ -387,7 +394,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
             """Đọc hai mã trên cùng ảnh chụp, không ghi mốc hay cấp quyền."""
             with khoa_ghi:
                 if dang_mo is not None:
-                    return BaoCaoBuoc(TrangThaiBuoc.BI_CHAN, _ly_do_khoa(dang_mo[1]))
+                    return BaoCaoBuoc(TrangThaiBuoc.BI_CHAN, _ly_do_khoa(dang_mo))
                 if cac_hold and type(i) is int and 0 < i <= cac_hold[-1].chi_so:
                     return BaoCaoBuoc(TrangThaiBuoc.BI_CHAN, ResearchGateReason.DUPLICATE_OR_OLDER_CLOSE)
                 try:
@@ -462,7 +469,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
             ban_sao = deepcopy(sau)
             if _exact(ban_sao.pending.capture.policy) != chinh_sach_goc:
                 return KetQuaMo(LyDoMo.SAI_CHINH_SACH)
-            dang_mo = (i, ban_sao)
+            dang_mo = _BuocMo(i, ban_sao)
             nhanh_chinh = nhanh
             return bien_nhan
 
@@ -470,8 +477,8 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
             """Chỉ gắn OPEN mô phỏng. Không nhận báo cáo hoặc intent từ bên ngoài."""
             with khoa_ghi:
                 if dang_mo is not None:
-                    chi_so, trang_thai = dang_mo
-                    return KetQuaMo(_ly_do_khoa(trang_thai), chi_so, trang_thai.latest_considered_close_at)
+                    return KetQuaMo(_ly_do_khoa(dang_mo), dang_mo.chi_so,
+                                     dang_mo.trang_thai.latest_considered_close_at)
                 try:
                     return xet_mo(i, **du_lieu)
                 except (ValueError, TypeError, AttributeError, ArithmeticError):
@@ -479,8 +486,8 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
 
         def cho_hien_tai():
             _can(dang_mo is not None and nhanh_chinh is nhanh)
-            _can(dang_mo[1].pending is not None)
-            return dang_mo[1].pending
+            _can(dang_mo.trang_thai.pending is not None)
+            return dang_mo.trang_thai.pending
 
         def gan_nguon_khop(chuoi):
             """Gắn một lần nguồn thực thi tổng hợp cho OPEN của nhánh đã ghi."""
@@ -517,20 +524,21 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
             with khoa_ghi:
                 cho = cho_hien_tai()
                 _can(nguon_khop is not None)
-                chi_so, goc_mo = dang_mo
+                goc_mo = dang_mo.trang_thai
                 sau = ket_thuc_khong_khop(goc_mo, nguon_khop, cho=cho, luc=luc, ly_do=ly_do)
                 # Giữ trạng thái cuối trong phiên để cả các nhánh cũ vẫn bị khóa.
-                dang_mo = (chi_so, sau)
-                return sau.lich_su_khong_khop[-1].ly_do_a65
+                ma = sau.lich_su_khong_khop[-1].ly_do_a65
+                dang_mo = _BuocMo(dang_mo.chi_so, sau, da_ket_thuc_khong_khop=True)
+                return ma
 
         def chot_khop(*, luc, quan_sat, cong_bo, gia_dinh_gia, cong_bo_cong_cu,
                       tuoi_gia_toi_da, gioi_han, xac_nhan_het_cho, nguon_phoi_nhiem):
             """Tính lại từ nguồn riêng và đóng phiên sau một lần ghi sổ thành công."""
             nonlocal dang_mo
             with khoa_ghi:
-                if dang_mo is None or nhanh_chinh is not nhanh or dang_mo[1].pending is None:
+                if dang_mo is None or nhanh_chinh is not nhanh or dang_mo.trang_thai.pending is None:
                     return BienNhanChot(LyDo.KHONG_CO_CHO)
-                chi_so, goc_mo = dang_mo
+                goc_mo = dang_mo.trang_thai
                 cho = goc_mo.pending
                 han_goc = cho.settlement_horizon
                 if not _utc(luc) or luc < cho.proposed_at:
@@ -573,7 +581,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                 sau = kq.trang_thai
                 # Giữ chỉ số để mọi nhánh cũ tiếp tục bị khóa sau khi pending đã được xóa.
                 bien_nhan = BienNhanChot(kq.ly_do, han_goc, sau.risk_health, kq.rui_ro.status)
-                dang_mo = (chi_so, deepcopy(sau))
+                dang_mo = _BuocMo(dang_mo.chi_so, deepcopy(sau))
                 return bien_nhan
 
         if cau_hinh:
