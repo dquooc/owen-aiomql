@@ -1,20 +1,17 @@
 # Bàn giao hiện hành
 
-Cập nhật 2026-12-21 13:12 UTC · A78, replay offline.
+Cập nhật 2026-12-21 13:13 UTC · A78, replay offline.
 Nhánh `development/owen-a78-offline` · [PR 10](https://github.com/dquooc/owen-aiomql/pull/10) đang nháp.
 
 ## Mốc đã nghiệm thu
 
-[OWE-37](TASKS.md#owe-37) và OWE-37b · DONE · Q10 tại `986e6856b1b3104cd0a03b081a904a6b848dd4e2`.
-Dots duyệt cả hai diff và log. Đạt 96/96 ca chọn lọc với Python 3.13 và seccomp,
-gồm 11 ca mới. Không cộng lại 92 ca trước. OWE-38 công bố, không chạy lại test.
-
-Trong phiên phẳng sau NO_FILL thủ công, có thể gắn một pending OPEN cùng mốc mới
-sau khi xác minh đầy đủ. Giữ RiskPolicy gốc trên mọi nhánh. Từ chối thì giữ mốc.
+[OWE-39](TASKS.md#owe-39) · DONE · Mã `9e83279cecb5296902d5fe439db9a44227af4f6f`.
+Dots duyệt diff và log 80/80 ca chọn lọc trên Python 3.13 với seccomp, gồm 5 ca mới.
+OWE-40 công bố, không chạy lại test. Nhánh gắn OPEN giữ riêng nguồn tổng hợp một lần.
+Xem trước A65 không ghi sổ, tính phí vào danh mục hoặc giải phóng pending.
 
 ## Giới hạn và bước tiếp
 
-- Chỉ trong bộ nhớ phiên. Không khớp, quyết toán, ghi phí, gửi lệnh hay cấp lại KNOWN.
-- [OWE-39](TASKS.md#owe-39) · REVIEW · `work-owe39` từ `d942a38`. Gắn nguồn tổng hợp một lần,
-  chỉ xem trước A65. Đạt 80/80 ca chọn lọc (5 mới). Chờ Dots duyệt diff và log.
-  Chưa công bố. Nếu quyết toán sau này phải tính lại độc lập.
+- Nguồn lưu trữ không chứng minh tính đầy đủ. Không dùng kết quả xem trước làm bằng chứng.
+- Tiếp theo là quyết toán thủ công theo Q02–Q04, tính lại độc lập trong bộ nhớ phiên.
+- Giữ chốt UNKNOWN và BREACH, không cấp lại KNOWN hoặc gửi lệnh.
