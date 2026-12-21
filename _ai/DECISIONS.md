@@ -112,3 +112,4 @@ Khi thay đổi, giữ mục cũ, ghi trạng thái và mã thay thế ở cả 
   Giữ nguyên mốc nếu bị chặn, thiếu căn cứ hay không phải HOLD.
 - Giữ lịch sử, sổ, phí, chính sách và rủi ro. Không mở khóa nhánh cũ, cấp lại KNOWN,
   tạo OPEN, intent hay giao dịch. Không tự xử lý bước sau HOLD hoặc lưu bền.
+- OWE-54 · DONE · Dots nghiệm thu tại `1c4c979`, 87/87 ca chọn lọc với seccomp.

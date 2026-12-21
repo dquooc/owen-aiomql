@@ -30,11 +30,11 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 
 ## OWE-54
 
-- REVIEW · Ưu tiên 1 · Q12 gỡ chặn HOLD trên Q11. Nhánh `work-owe54`
+- DONE · `1c4c979` · Ưu tiên 1 · Q12 gỡ chặn HOLD trên Q11. Nhánh `work-owe54`
   từ `95c94e485c4cce70e5a32466f505ee6667835447`.
 - `src/aiomql_engine/phien_replay.py`, `tests/offline/test_phien_replay.py` và
   `_ai/{RULES,DECISIONS,TASKS,HANDOFF}.md`. Chỉ ghi một HOLD theo Q09 sau đối chiếu Q11.
-  Giữ khóa cũ và từ chối mọi bước khác. Đạt 87/87 ca chọn lọc (4 mới) với seccomp. Chờ Dots duyệt.
+  Giữ khóa cũ và từ chối mọi bước khác. Đạt 87/87 ca chọn lọc (4 mới) với seccomp. Dots đã duyệt.
 
 ## OWE-DOC-03
 
@@ -175,3 +175,8 @@ theo [quy ước lưu trữ](archive/README.md) và để lại liên kết. Kh�
 - BLOCKED · Cần Quốc phê duyệt kiến trúc lưu bền, xác minh lịch sử và chống xử lý trùng.
   Chưa giao triển khai, chưa có commit hay kiểm thử phục hồi. Kiểm tra từ chối nhập
   trạng thái phiên cũ không chứng minh khả năng phục hồi.
+
+## Xử lý bước sau HOLD của Q12
+
+- BLOCKED · Q12 chỉ cho ghi một HOLD. Cần Quốc duyệt phạm vi xử lý bước sau,
+  kể cả quyền gắn OPEN mới. Chưa triển khai.
