@@ -1,6 +1,6 @@
 # Bàn giao hiện hành
 
-Cập nhật 2026-12-21 13:06 UTC · A78, replay offline.
+Cập nhật 2026-12-21 13:08 UTC · A78, replay offline.
 Nhánh `development/owen-a78-offline` · [PR 10](https://github.com/dquooc/owen-aiomql/pull/10) đang nháp.
 
 ## Mốc đã nghiệm thu
@@ -17,5 +17,6 @@ rủi ro. Đọc không tiến mốc, ghi lịch sử, tạo pending, intent hay
 - Phiên mới phẳng sau NO_FILL thủ công. HOLD phải tự xác minh khi ghi, mỗi bước một lần.
   Khóa chỉ có hiệu lực trong phiên, không lưu bền.
 - [OWE-37](TASKS.md#owe-37) · REVIEW · Q10 từ `d1c3e39`. Giữ chốt UNKNOWN và BREACH.
-  Nhánh `work-owe37`, gắn OPEN thủ công trong bộ nhớ. 92/92 ca chọn lọc đạt (7 mới).
+  Nhánh `work-owe37`, gắn OPEN thủ công trong bộ nhớ. OWE-37b từ `98d4a99` giữ nguyên chính sách.
+  96/96 ca chọn lọc đạt (4 thêm sau 92 ca).
   Chờ Dots duyệt diff và log. Chưa công bố, chưa nối khớp hoặc quyết toán pending mới.

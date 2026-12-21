@@ -672,3 +672,64 @@ class KiemTraPhien(unittest.TestCase):
         self.assertFalse(lap.da_gan)
         self.assertIs(lap.ly_do, Ma.PENDING_SCENARIO)
         self.assertEqual((lap.chi_so, lap.moc_sau), (3, self.han))
+
+    def test_mo_khong_doi_chinh_sach_ke_ca_bieu_dien(self):
+        for muc in ("600", "400", "500.0"):
+            with self.subTest(muc=muc):
+                tam = self.den_tam(self.phien_hold(*self.nguon_hold("1.1000")))
+                dau = self.du_lieu_mo(tam, self.han)
+                khac = replace(dau["risk_policy"], max_trade_risk=Decimal(muc))
+                kq = tam.mo_cho(3, **(dau | dict(risk_policy=khac)))
+                self.assertFalse(kq.da_gan)
+                self.assertEqual(kq.ly_do.value, "SAI_CHINH_SACH")
+                self.assertIs(tam.kiem_tra(3, **self.tuoi(tam, self.han)).reason, Ma.ELIGIBLE)
+                self.assertTrue(tam.mo_cho(3, **dau).da_gan)
+
+    def test_chinh_sach_khong_the_doi_qua_nhanh_hay_tham_chieu_ngoai(self):
+        phien = self.phien_hold(*self.nguon_hold("1.1000"))
+        tam = self.den_tam(phien)
+        goc = self.args["risk_policy"]
+        ban_sao = replace(goc)
+        self.args["risk_policy"] = replace(goc, max_trade_risk=Decimal("600"))
+        cho = self.tao_cho(phien)
+        with self.assertRaises(ValueError):
+            phien.gan_cho(cho)
+        object.__setattr__(goc, "max_trade_risk", Decimal("600"))
+        dau = self.du_lieu_mo(tam, self.han)
+        self.assertFalse(tam.mo_cho(3, **(dau | dict(risk_policy=goc))).da_gan)
+        self.assertTrue(tam.mo_cho(3, **(dau | dict(risk_policy=ban_sao))).da_gan)
+
+    def test_ban_sao_pending_cua_phien_xac_minh_lai_duoc(self):
+        from copy import deepcopy
+        from aiomql_engine.autonomous_state import AutonomousState
+        tam = self.den_tam(self.phien_hold(*self.nguon_hold("1.1000")))
+        dau = self.du_lieu_mo(tam, self.han)
+        ban_sao = []
+
+        def sao_chep(gia_tri):
+            ket_qua = deepcopy(gia_tri)
+            if type(gia_tri) is AutonomousState and gia_tri.pending is not None:
+                ban_sao.append(ket_qua)
+            return ket_qua
+
+        with patch("aiomql_engine.phien_replay.deepcopy", side_effect=sao_chep):
+            self.assertTrue(tam.mo_cho(3, **dau).da_gan)
+        sau, = ban_sao
+        cho = sau.pending
+        self.assertIsNot(sau.portfolio, dau["danh_muc"])
+        self.assertIs(cho.candidate.portfolio_before, sau.portfolio)
+        self.assertIs(cho.capture.account_state.exposure.snapshot, sau.portfolio)
+        self.assertIs(cho.capture.account_state.budget.scope, sau.portfolio.scope)
+        self.assertIs(cho.intent_result.risk_decision, cho.capture.assessment.risk_decision)
+        self.assertIsNot(cho.capture.policy, dau["risk_policy"])
+        object.__setattr__(dau["risk_policy"], "max_trade_risk", Decimal("600"))
+        AutonomousState.__post_init__(sau)
+        self.assertEqual(cho.capture.policy.max_trade_risk, Decimal("500"))
+
+    def test_mo_dung_cau_hinh_rieng_cua_phien_va_ngan_sach_moi(self):
+        self.args["risk_policy"] = replace(self.args["risk_policy"], max_trade_risk=Decimal("420.0"))
+        tam = self.den_tam(self.phien_hold(*self.nguon_hold("1.1000")))
+        dau = self.du_lieu_mo(tam, self.han)
+        dau["budget"] = replace(dau["budget"], available_risk_budget=Decimal("150"))
+        dau["risk_policy"] = replace(dau["risk_policy"])
+        self.assertTrue(tam.mo_cho(3, **dau).da_gan)

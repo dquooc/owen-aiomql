@@ -15,6 +15,7 @@ from .autonomous_decision_pipeline import (
     DecisionPipelineReason, gan_kich_ban_cho, run_decision_pipeline, tao_kich_ban_cho,
 )
 from .autonomous_risk_bridge import RiskBridgeReason
+from .risk_evaluation import RiskPolicy
 from .simulated_fills import FillCostPolicy, FillWindow
 from .autonomous_plans import DecisionKey, PlanDisposition, PlanReason, TradeAction, _exact
 from .autonomous_research_gate import (
@@ -59,6 +60,7 @@ class TrangThaiBuoc(StrEnum):
 
 class LyDoMo(StrEnum):
     DA_GAN = "DA_GAN"
+    SAI_CHINH_SACH = "SAI_CHINH_SACH"
     SAI_DIEU_KIEN = "SAI_DIEU_KIEN"
     KHONG_GAN_DUOC = "KHONG_GAN_DUOC"
 
@@ -158,6 +160,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
     khoa_ghi = Lock()
     cac_hold: list[BienNhanHold] = []
     nhanh_chinh = None
+    chinh_sach_goc = None
     dang_mo: tuple[int, AutonomousState] | None = None
 
     def lich_su_hold():
@@ -205,6 +208,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
             return gan_ban_dau(cho)
 
     def gan_ban_dau(cho):
+        nonlocal chinh_sach_goc
         _can(type(cho) is PendingScenario and _exact((goc, event, bid)) == ban_goc)
         if cau_hinh:
             gia_dau = cau_hinh[0].view(as_of=bat_dau).bars
@@ -212,6 +216,12 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
         dang = gan_kich_ban_cho(goc, cho, event=event)
         _can(dang.pending is cho and dang.latest_considered_close_at == bat_dau)
         da_gan = _exact(dang)
+        if cau_hinh:
+            # Giữ biểu diễn của lần gắn thành công đầu tiên, kể cả khi tách nhánh.
+            _can(type(cho.capture.policy) is RiskPolicy)
+            mau = _exact(cho.capture.policy)
+            _can(chinh_sach_goc is None or mau == chinh_sach_goc)
+            chinh_sach_goc = mau
 
         def ket_thuc(yeu_cau, chuoi, *, luc, ly_do):
             with khoa_ghi:
@@ -367,6 +377,8 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
             _can(tam.verified_flat and kq.plan.disposition is PlanDisposition.CANDIDATE)
             ung_vien = kq.plan.candidate
             _can(ung_vien.action is TradeAction.OPEN_LONG or ung_vien.action is TradeAction.OPEN_SHORT)
+            if type(risk_policy) is not RiskPolicy or _exact(risk_policy) != chinh_sach_goc:
+                return KetQuaMo(LyDoMo.SAI_CHINH_SACH)
             _can(budget.scope is pham_vi and exposure.snapshot is tam.portfolio)
             if (type(window) is not FillWindow or type(costs) is not FillCostPolicy
                     or window.start_at != buoc.considered_at or window.end_at <= window.start_at
@@ -388,7 +400,10 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                 return KetQuaMo(LyDoMo.KHONG_GAN_DUOC)
             # Chỉ công bố một lần sau khi đã sao chép trọn trạng thái và mốc của phiên.
             bien_nhan = KetQuaMo(LyDoMo.DA_GAN, i, sau.latest_considered_close_at)
-            dang_mo = (i, deepcopy(sau))
+            ban_sao = deepcopy(sau)
+            if _exact(ban_sao.pending.capture.policy) != chinh_sach_goc:
+                return KetQuaMo(LyDoMo.SAI_CHINH_SACH)
+            dang_mo = (i, ban_sao)
             return bien_nhan
 
         def mo_cho(i, **du_lieu):

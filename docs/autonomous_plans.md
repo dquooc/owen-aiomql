@@ -385,3 +385,9 @@ cùng chỉ số và mốc đang giữ. Mọi nhánh đều bị chặn ghi thê
 Nếu chưa gắn được, xem `ly_do`. Không tiến mốc hay tự thử lại. Có thể nộp lại thủ công
 khi có đủ căn cứ và bước chưa bị tiêu thụ. Khóa chỉ bảo vệ trong một phiên bộ nhớ.
 Chưa nối khớp hoặc quyết toán cho pending mới. Không gửi lệnh hay ghi phí.
+
+Trong phiên hỗ trợ OPEN, lần gắn pending đầu tiên thành công xác định cấu hình
+`RiskPolicy` chung cho mọi nhánh. Vẫn phải truyền `risk_policy` khi gọi `mo_cho`.
+Bản sao đúng kiểu và cùng cấu hình được chấp nhận. Đổi giới hạn hoặc biểu diễn
+Decimal trả `SAI_CHINH_SACH` và giữ mốc. Ngân sách, exposure và thông số công cụ
+vẫn phải được cung cấp và kiểm tra theo thời điểm của từng quyết định.
