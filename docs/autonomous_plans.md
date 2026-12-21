@@ -430,3 +430,19 @@ giao dịch và phí theo A66 tại hạn gốc. Mốc nến giữ nguyên. Biê
 kết quả A77 với sức khỏe controller. UNKNOWN hoặc BREACH vẫn giữ kế toán.
 Không cấp lại KNOWN kể cả khi nằm trong giới hạn. Không xử lý bước mới sau khi ghi.
 Khóa chỉ chống ghi trùng trong cùng phiên bộ nhớ.
+
+### Kết thúc thủ công OPEN không khớp trong phiên
+
+Trên nhánh đã gắn OPEN và nguồn riêng, gọi `ket_thuc_mo(luc=..., ly_do=...)`
+từ hạn gốc, với thời điểm UTC và lý do không để trống. Không truyền pending,
+nguồn thay thế hoặc kết quả xem trước. Q05 kiểm lại hai nến liền kề phủ lúc đề xuất
+và lần mở đầu tiên sau đề xuất. Cả hai phải đã công bố tại hạn gốc.
+
+Chỉ `PRICE_IMPROVEMENT_UNSUPPORTED` được trả về khi đã thêm một dấu kết thúc.
+FILLED, lý do khác, thiếu căn cứ hoặc thao tác lặp bị từ chối bằng `ValueError`.
+Không tự thử lại. Thao tác dùng chung khóa với `chot_khop`, giữ danh mục, phí,
+lịch sử, mốc nến, mốc quyết toán và rủi ro hiện có. Không ghi giao dịch.
+
+Phiên kết thúc. `bao_cao` và `mo_cho` báo `DA_KET_THUC_KHONG_KHOP`.
+`kiem_tra` từ chối bằng `ValueError` vì cổng lõi không có mã kết thúc phiên này.
+Không xét bước mới, kể cả qua nhánh cũ. Khóa chỉ có hiệu lực trong bộ nhớ phiên.

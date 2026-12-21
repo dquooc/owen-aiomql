@@ -1,6 +1,6 @@
 # Bàn giao hiện hành
 
-Cập nhật 2026-12-21 13:30 UTC · A78, replay offline.
+Cập nhật 2026-12-21 13:33 UTC · A78, replay offline.
 Nhánh `development/owen-a78-offline` · [PR 10](https://github.com/dquooc/owen-aiomql/pull/10) đang nháp.
 
 ## Mốc đã nghiệm thu
@@ -14,4 +14,6 @@ FILLED ghi sổ một lần tại hạn gốc, giữ mốc nến và khóa phiê
 
 - Nguồn tổng hợp không chứng minh tính đầy đủ. Xem trước không cấp quyền.
 - Không cấp lại KNOWN, gửi lệnh hoặc bảo đảm chống trùng xuyên tiến trình.
-- NO_FILL vẫn giữ pending khi quyết toán. Bước tiếp theo là kết thúc thủ công theo Q05.
+- [OWE-43](TASKS.md#owe-43) · REVIEW · `work-owe43` từ `40b43ca`. Kết thúc thủ công theo Q05,
+  riêng PRICE_IMPROVEMENT_UNSUPPORTED có đủ hai nến. Không mở lại phiên.
+  Đạt 77/77 ca chọn lọc (5 mới). Chờ Dots duyệt diff và log, chưa công bố.

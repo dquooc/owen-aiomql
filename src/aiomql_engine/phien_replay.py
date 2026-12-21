@@ -62,6 +62,7 @@ class TrangThaiBuoc(StrEnum):
 
 class LyDoMo(StrEnum):
     DA_GAN = "DA_GAN"
+    DA_KET_THUC_KHONG_KHOP = "DA_KET_THUC_KHONG_KHOP"
     SAI_CHINH_SACH = "SAI_CHINH_SACH"
     SAI_DIEU_KIEN = "SAI_DIEU_KIEN"
     KHONG_GAN_DUOC = "KHONG_GAN_DUOC"
@@ -84,7 +85,7 @@ class KetQuaMo:
 @dataclass(frozen=True, slots=True)
 class BaoCaoBuoc:
     trang_thai: TrangThaiBuoc
-    ly_do: ResearchGateReason | CandidateAdapterReason | EntryEligibilityReason | PlanReason
+    ly_do: LyDoMo | ResearchGateReason | CandidateAdapterReason | EntryEligibilityReason | PlanReason
 
 
 class TrangThaiChoKhop(StrEnum):
@@ -127,6 +128,9 @@ def _du_bao_phu(cho, chuoi):
 def _ly_do_khoa(trang_thai):
     if trang_thai.pending is not None:
         return ResearchGateReason.PENDING_SCENARIO
+    # Phiên chỉ mở từ danh mục phẳng chưa có fill. Q05 giữ nguyên sức khỏe cũ.
+    if not trang_thai.processed_fills:
+        return LyDoMo.DA_KET_THUC_KHONG_KHOP
     if trang_thai.risk_health is RiskHealth.BREACH:
         return ResearchGateReason.RISK_BREACH
     return ResearchGateReason.RISK_UNKNOWN
@@ -145,6 +149,7 @@ class SauKetThuc:
     gan_nguon_khop: Callable[[HistoricalSeries], None] | None = None
     xem_khop: Callable[..., XemTruocKhop] | None = None
     chot_khop: Callable[..., BienNhanChot] | None = None
+    ket_thuc_mo: Callable[..., FillReason] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,7 +340,10 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
         def kiem_tra(i, *, danh_muc, quan_sat, cong_bo, considered_at):
             with khoa_ghi:
                 if dang_mo is not None:
-                    return ResearchGateResult(ResearchGateStatus.DEFER, _ly_do_khoa(dang_mo[1]))
+                    ly_do = _ly_do_khoa(dang_mo[1])
+                    # Cổng lõi không có mã cho phiên đã kết thúc thủ công.
+                    _can(ly_do is not LyDoMo.DA_KET_THUC_KHONG_KHOP)
+                    return ResearchGateResult(ResearchGateStatus.DEFER, ly_do)
                 if cac_hold and type(i) is int and 0 < i <= cac_hold[-1].chi_so:
                     return ResearchGateResult(ResearchGateStatus.SKIP, ResearchGateReason.DUPLICATE_OR_OLDER_CLOSE)
                 tam, buoc = chuan_bi(i, danh_muc=danh_muc, quan_sat=quan_sat,
@@ -503,6 +511,18 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
                 kq = mo_phong_khop(cho, nguon_khop, luc=luc)
                 return XemTruocKhop(kq.status, kq.reason, han_khop)
 
+        def ket_thuc_mo(*, luc, ly_do):
+            """Kết thúc OPEN theo Q05, không mở lại quyền xét bước tiếp theo."""
+            nonlocal dang_mo
+            with khoa_ghi:
+                cho = cho_hien_tai()
+                _can(nguon_khop is not None)
+                chi_so, goc_mo = dang_mo
+                sau = ket_thuc_khong_khop(goc_mo, nguon_khop, cho=cho, luc=luc, ly_do=ly_do)
+                # Giữ trạng thái cuối trong phiên để cả các nhánh cũ vẫn bị khóa.
+                dang_mo = (chi_so, sau)
+                return sau.lich_su_khong_khop[-1].ly_do_a65
+
         def chot_khop(*, luc, quan_sat, cong_bo, gia_dinh_gia, cong_bo_cong_cu,
                       tuoi_gia_toi_da, gioi_han, xac_nhan_het_cho, nguon_phoi_nhiem):
             """Tính lại từ nguồn riêng và đóng phiên sau một lần ghi sổ thành công."""
@@ -558,7 +578,7 @@ def _tao_phien(goc, nguon, parameters, as_of, cau_hinh):
 
         if cau_hinh:
             return SauKetThuc(pham_vi, deepcopy(lich_su), ghi_dau, kiem_tra, ghi_hold,
-                               lich_su_hold, bao_cao, mo_cho, gan_nguon_khop, xem_khop, chot_khop)
+                               lich_su_hold, bao_cao, mo_cho, gan_nguon_khop, xem_khop, chot_khop, ket_thuc_mo)
         return SauKetThuc(pham_vi, lich_su, ghi_dau, kiem_tra)
 
     return PhienReplay(bid, event, gan_cho)
