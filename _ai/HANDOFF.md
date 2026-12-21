@@ -1,6 +1,6 @@
 # Bàn giao hiện hành
 
-Cập nhật 2026-12-21 13:41 UTC · A78, replay offline.
+Cập nhật 2026-12-21 13:43 UTC · A78, replay offline.
 Nhánh `development/owen-a78-offline` · [PR 10](https://github.com/dquooc/owen-aiomql/pull/10) đang nháp.
 
 ## Mốc đã nghiệm thu
@@ -15,3 +15,5 @@ nến công bố sau hạn. Không chạy lại khi công bố. Mã sản phẩm
 - Nguồn tổng hợp không chứng minh tính đầy đủ. Xem trước không cấp quyền.
 - Sau khi kết thúc OPEN mới, phiên vẫn khóa. Không tự cấp KNOWN hoặc lưu bền.
 - Dots xem xét phạm vi tiếp theo sau NO_FILL. Chưa duyệt mở lại phiên.
+- [OWE-47](TASKS.md#owe-47) · REVIEW · `work-owe47` từ `f475869`. Đạt 1/1 ca chọn lọc.
+  Đợt liền kề công bố sau Q05 vẫn bị khóa trên cả hai nhánh. Chưa công bố thay đổi.

@@ -1265,3 +1265,47 @@ class KiemTraPhien(unittest.TestCase):
                 moi = replace(cuoi, open=gia_moi, high=gia_moi, low=gia_moi, close=gia_moi)
                 doi = replace(nguon, bars=nguon.bars[:-1] + (moi,))
                 self.assertEqual(chay(doi, trang_thai), goc)
+
+    def test_dot_lien_ke_cong_bo_sau_q05_van_bi_khoa(self):
+        from aiomql_engine.dot_cong_bo import ghi_dot_cong_bo
+        from aiomql_engine.phien_replay import LyDoMo, TrangThaiBuoc
+
+        han = gia.at(10)
+        cong_bo = han + mau.TICK
+        self.tham_so["as_of"] = cong_bo
+
+        # Nến đóng phút 10 đến muộn một nhịp. Nến phút 11 nằm ngoài cutoff.
+        def tre_mot_nhip(nguon):
+            nen = replace(nguon.bars[9], available_at=cong_bo)
+            return replace(nguon, bars=nguon.bars[:9] + (nen,) + nguon.bars[10:])
+
+        bid, ask = map(tre_mot_nhip, self.nguon_hold("1.1000"))
+        phien = self.phien_hold(bid, ask)
+        tam, cu = self.den_tam(phien), self.den_tam(phien)
+        self.nen.now = self.han
+        self.nen.frame = mau.FRAME / 4
+        dau = self.du_lieu_mo(tam, self.han) | dict(costs=self.nen.costs)
+        mo = tam.mo_cho(3, **dau)
+        self.assertTrue(mo.da_gan)
+        tam.gan_nguon_khop(self.nguon_chot("1.2000"))
+        self.assertEqual(tam.xem_khop(luc=han).han, han)
+        ma = tam.ket_thuc_mo(luc=han, ly_do="Đã đối chiếu tại hạn")
+        self.assertIs(ma, self.nen.api.FillReason.PRICE_IMPROVEMENT_UNSUPPORTED)
+
+        i = mo.chi_so + 1
+        for nguon in (bid, ask):
+            truoc = ghi_dot_cong_bo(nguon, start_at=self.goc.as_of, as_of=han)
+            sau = ghi_dot_cong_bo(nguon, start_at=self.goc.as_of, as_of=cong_bo)
+            self.assertEqual(len(truoc), i)
+            self.assertEqual(truoc[-1].moc_moi_nhat, mo.moc_sau)
+            self.assertEqual(sau[:-1], truoc)
+            self.assertEqual((sau[i].luc, sau[i].cac_moc_dong), (cong_bo, (han,)))
+
+        for nhanh in (tam, cu):
+            du_lieu = self.tuoi(nhanh, cong_bo)
+            bao_cao = nhanh.bao_cao(i, **du_lieu)
+            self.assertIs(bao_cao.trang_thai, TrangThaiBuoc.BI_CHAN)
+            self.assertIs(bao_cao.ly_do, LyDoMo.DA_KET_THUC_KHONG_KHOP)
+            with self.assertRaises(ValueError):
+                nhanh.kiem_tra(i, **du_lieu)
+            self.assertEqual(nhanh.bao_cao(i, **du_lieu), bao_cao)
