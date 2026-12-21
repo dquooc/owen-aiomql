@@ -163,3 +163,16 @@ Từ lúc đề xuất đến trước hạn, kết quả là `None`. Từ đún
 cửa sổ và chi phí gốc cùng chuỗi đầy đủ, kể cả nến có bằng chứng đến trễ.
 Giữ nguyên `FillOutcome.reason` để phân biệt thiếu bằng chứng với sai phạm vi.
 Hàm không xóa pending hoặc cập nhật danh mục. Xem `tests/offline/test_khop_kich_ban_cho.py`.
+
+## OWE-06 — Kiểm thử tích hợp kế toán offline
+
+Các mốc đã kiểm tra theo từng nhóm test chọn lọc trên Python 3.13 gồm
+OWE-03 `4f50eb6` (121/121), OWE-04 `8eb3fb8` (132/132) và OWE-05
+`b4d5213` (172/172). OWE-06 đạt 215/215 khi thêm 40 test A66 và
+3 test trong `tests/offline/test_vong_doi_mo_phong.py`.
+
+Kịch bản OPEN giả lập chiếu lại từ danh mục gốc tại hạn ban đầu.
+Mỗi lần chiếu có một giao dịch và một khoản phí nếu khớp. Khi chưa có
+giá định giá, equity chưa xác định. Đây chỉ là phép chiếu trong test,
+chưa xóa pending, cập nhật controller hay đánh giá rủi ro sau khớp.
+Không dùng cho giao dịch thật hoặc demo.
