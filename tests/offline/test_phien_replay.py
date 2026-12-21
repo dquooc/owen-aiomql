@@ -1468,3 +1468,59 @@ class KiemTraPhien(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     moi.kiem_tra(4, **(dau | dict(danh_muc=sai)))
         self.assertIs(moi.kiem_tra(4, **dau).reason, Ma.ELIGIBLE)
+
+    def test_khong_nhap_trang_thai_ket_thuc_vao_phien_moi(self):
+        from aiomql_engine.khop_kich_ban_cho import ket_thuc_khong_khop
+        from aiomql_engine.quyet_toan_mo_phong import LyDo, quyet_toan
+
+        bid, ask = self.nguon_hold("1.1000")
+        self.tham_so["as_of"] = gia.at(11)
+
+        def tao(goc):
+            return tao_phien(goc, bid, **self.tham_so)
+
+        def tao_co_hold(goc):
+            return self.phien_hold(bid, ask, goc)
+
+        # Cùng nguồn và hạn, trạng thái ban đầu hợp lệ với cả hai cách tạo.
+        for ham in (tao, tao_co_hold):
+            self.assertIsNotNone(ham(self.goc))
+
+        # Chỉ giữ kết quả thật tại biên Q05 và quyết toán, không dựng lại lịch sử.
+        da_dong = []
+
+        def dong(*args, **kwargs):
+            sau = ket_thuc_khong_khop(*args, **kwargs)
+            da_dong.append(sau)
+            return sau
+
+        def chot(*args, **kwargs):
+            kq = quyet_toan(*args, **kwargs)
+            da_dong.append(kq.trang_thai)
+            return kq
+
+        tam, _ = self.mo_de_xem()
+        tam.gan_nguon_khop(self.nguon_chot("1.2000"))
+        with patch("aiomql_engine.phien_replay.ket_thuc_khong_khop", side_effect=dong):
+            ma = tam.ket_thuc_mo(luc=gia.at(10), ly_do="Đã kiểm tra")
+            self.assertIs(ma, self.nen.api.FillReason.PRICE_IMPROVEMENT_UNSUPPORTED)
+
+        tam, _ = self.mo_de_xem()
+        tam.gan_nguon_khop(self.nguon_chot())
+        with patch("aiomql_engine.phien_replay.quyet_toan", side_effect=chot):
+            self.assertIs(tam.chot_khop(**self.dau_vao_chot(tam)).ly_do, LyDo.DA_GHI_NHAN)
+
+        khong_khop, da_khop = da_dong
+        self.assertEqual(len(khong_khop.lich_su_khong_khop), 2)
+        self.assertEqual(khong_khop.processed_fills, ())
+        self.assertEqual(len(da_khop.processed_fills), 1)
+        self.assertIs(da_khop.risk_health, RiskHealth.UNKNOWN)
+        with patch.object(causal_replay, "run_sma_replay", side_effect=AssertionError) as replay:
+            for cu in da_dong:
+                self.assertIsNone(cu.pending)
+                self.assertLess(cu.as_of, self.tham_so["as_of"])
+                for ham in (tao, tao_co_hold):
+                    with self.assertRaises(ValueError):
+                        ham(cu)
+            replay.assert_not_called()
+        self.assertIs(da_khop.risk_health, RiskHealth.UNKNOWN)

@@ -14,3 +14,4 @@ Q11 cấp một lần trong bộ nhớ để kiểm tra cổng với danh mục 
 - Nhánh cũ vẫn khóa. Không cấp lại KNOWN, tiến mốc hay xử lý HOLD/OPEN tiếp theo.
 - Phục hồi xuyên tiến trình bị chặn vì cần phê duyệt kiến trúc.
 - [OWE-51](TASKS.md#owe-51) · REVIEW · A67 đạt 57/57, hai OPEN độc lập. Chờ Dots duyệt.
+- [OWE-52](TASKS.md#owe-52) · REVIEW · 64/64 ca, chỉ kiểm tra từ chối nhập lịch sử. Chờ Dots duyệt.
